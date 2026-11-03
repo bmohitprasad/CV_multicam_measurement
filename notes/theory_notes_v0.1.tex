@@ -1,0 +1,498 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\newcommand{\notesversion}{0.1}
+\newcommand{\notesdate}{4 November 2026}
+\newcommand{\reportref}{0.1}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Var}{\mathrm{Var}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\mm}{\ensuremath{\,\mathrm{mm}}}
+\newcommand{\px}{\ensuremath{\,\mathrm{px}}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+
+\theoremstyle{plain}
+\newtheorem{proposition}{Proposition}[section]
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\newtheorem{example}{Worked example}[section]
+
+\newtcolorbox{intuition}{colback=blue!4,colframe=blue!45!black,title=Intuition,fonttitle=\bfseries\small,breakable}
+\newtcolorbox{inproject}{colback=green!4,colframe=green!40!black,title=In our project,fonttitle=\bfseries\small,breakable}
+\newtcolorbox{pitfall}{colback=red!4,colframe=red!50!black,title=Common pitfall,fonttitle=\bfseries\small,breakable}
+\newtcolorbox{query}[1]{colback=orange!5,colframe=orange!60!black,title={Your question: #1},fonttitle=\bfseries\small,breakable}
+
+\title{\textbf{Theory Notes}\\[0.4em]
+\large The mathematics and ideas behind\\
+\emph{Millimetre-Level Object Dimensioning with a Fixed Room Camera and a Hand-Held Camera}}
+\author{B. Mohit Prasad\\ \small PhD Scholar, CSE, NIT Rourkela}
+\date{Notes version \notesversion\ \textperiodcentered\ \notesdate\ \textperiodcentered\ matches research report v\reportref}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\begin{tcolorbox}[colback=gray!5,colframe=gray!60!black,title=How to use these notes,fonttitle=\bfseries]
+These notes teach, from the basics, every idea the multi-camera measurement project uses. The research report says \emph{what we did and found}; these notes say \emph{why it works and what the mathematics means}.
+
+\textbf{Reading order.} Part I is the mathematical toolkit. Parts II--III are about cameras (one, then two or more). Part IV is structure-from-motion and bundle adjustment. Part V is the heart of the project: where the metric scale comes from, and which errors survive averaging. Part VI explains the fiducial-marker bias we discovered. Part VII turns points into length, breadth and height. Part VIII explains the simulator, Part IX the statistics, and Part X records your questions.
+
+\textbf{Boxes.} \textcolor{blue!45!black}{\textbf{Intuition}} gives the idea in plain words. \textcolor{green!40!black}{\textbf{In our project}} points to the exact code or result. \textcolor{red!50!black}{\textbf{Common pitfall}} marks mistakes that reviewers catch. \textcolor{orange!60!black}{\textbf{Your question}} records a question you asked.
+
+\textbf{Versioning.} The minor number follows the research report: notes v0.1 goes with report v0.1. Each question you ask in between adds a patch version (v0.1.1, v0.1.2, \dots).
+\end{tcolorbox}
+
+\section*{Version history}
+\begin{tabularx}{\linewidth}{@{}llY@{}}
+\toprule
+Version & Date & Changes\\
+\midrule
+0.1 & 4 Nov 2026 & First version, matching report v0.1. Rotations and error propagation; pinhole camera, distortion and pixel conventions; single-view ambiguity; PnP precision; stereo and multi-camera networks; SfM, gauge freedom, bundle adjustment, Schur complement, robust losses; scale recovery (Umeyama, scale variance, joint BA); systematic-error propagation; fiducial corner bias; support planes, segmentation, cuboid fitting, extreme-value bias, free space; the renderer; Monte-Carlo statistics. Part X records the opening question.\\
+\bottomrule
+\end{tabularx}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\part{Mathematical toolkit}
+%=====================================================================
+\section{Notation}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Symbol & Meaning\\
+\midrule
+$\bm X=(X,Y,Z)^\top$ & A 3-D point. World frame: metres, $z$ up, floor at $z=0$\\
+$\bm X_c$ & The same point in a camera frame ($x$ right, $y$ down, $z$ forward)\\
+$R,\ \bm t$ & World-to-camera rotation and translation: $\bm X_c=R\bm X+\bm t$\\
+$\bm C=-R^\top\bm t$ & Camera centre in the world\\
+$K$ & Intrinsic matrix with focal length $f$ (pixels) and principal point $(c_x,c_y)$\\
+$(u,v)$ & Pixel coordinates\\
+$\sigma_u$ & Standard deviation of a pixel measurement (px)\\
+$Z$ & Distance from camera to object along the optical axis\\
+$s$ & Scale factor (metres per SfM unit); $\varepsilon=\hat s/s-1$ is the relative scale error\\
+$L,W,H$ & Length, breadth (width) and height of a box; $L\ge W$\\
+$N$ & Number of frames; $n$ number of points\\
+$[\bm a]_\times$ & Skew-symmetric matrix with $[\bm a]_\times\bm b=\bm a\times\bm b$\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Rotations}
+A rotation matrix $R\in SO(3)$ satisfies $R^\top R=I$ and $\det R=1$. It has three degrees of freedom. A convenient parametrisation is the \textbf{axis-angle} vector $\bm\omega$: rotate by angle $\theta=\|\bm\omega\|$ about the unit axis $\bm k=\bm\omega/\theta$. Rodrigues' formula gives
+\begin{equation}
+R=\exp([\bm\omega]_\times)=I+\sin\theta\,[\bm k]_\times+(1-\cos\theta)[\bm k]_\times^2 .
+\end{equation}
+For a small rotation, $\exp([\delta\bm\omega]_\times)\approx I+[\delta\bm\omega]_\times$, so rotating a vector $\bm a$ changes it by $\delta\bm\omega\times\bm a=-[\bm a]_\times\delta\bm\omega$. This one identity gives every rotation derivative in bundle adjustment (Section~\ref{sec:ba}).
+
+\begin{pitfall}
+Never add or average rotation matrices element by element: the result is not a rotation. Update rotations multiplicatively, $R\leftarrow\exp([\delta\bm\omega]_\times)R$, as our \texttt{ba2.py} does.
+\end{pitfall}
+
+\section{Uncertainty and error propagation}
+\label{sec:prop}
+\subsection{Bias, variance and the two kinds of error}
+For an estimate $\hat\theta$ of a true value $\theta$, the mean squared error splits into two parts:
+\begin{equation}
+\E[(\hat\theta-\theta)^2]=\underbrace{(\E\hat\theta-\theta)^2}_{\text{bias}^2}+\underbrace{\Var(\hat\theta)}_{\text{variance}} .
+\end{equation}
+\textbf{Random errors} (pixel noise) form the variance. They shrink as $1/\sqrt{n}$ when we average $n$ independent measurements. \textbf{Systematic errors} (a wrong focal length, a mis-printed marker, a biased corner detector) form the bias. They are the same in every measurement, so averaging does nothing to them.
+
+\begin{intuition}
+To reach millimetre accuracy, first make the random error small by collecting many observations. Then hunt down every systematic error, because it will be what remains. Most of this project is the second step.
+\end{intuition}
+
+\subsection{First-order propagation}
+If $\bm y=g(\bm x)$ and $\bm x$ has covariance $\Sigma_x$, then to first order
+\begin{equation}
+\Sigma_y\approx J\Sigma_xJ^\top,\qquad J=\partial g/\partial\bm x .
+\end{equation}
+For a scalar function of one variable, this reduces to $\sigma_y=|g'(x)|\sigma_x$. Every precision formula below is this rule applied to a camera equation.
+
+\subsection{Maximum likelihood is least squares}
+If measurements $\bm z_i=h_i(\bm\theta)+\bm e_i$ with independent $\bm e_i\sim\mathcal N(0,\sigma_i^2I)$, the log-likelihood is $-\tfrac12\sum_i\|\bm z_i-h_i(\bm\theta)\|^2/\sigma_i^2$ plus a constant. So the most likely $\bm\theta$ minimises the \textbf{weighted sum of squared residuals}
+\begin{equation}
+\mathcal L(\bm\theta)=\sum_i\Big\|\frac{\bm z_i-h_i(\bm\theta)}{\sigma_i}\Big\|^2 .
+\end{equation}
+Dividing each residual by its own $\sigma_i$ is what lets a 0.3\,px CCTV observation and a 0.5\,px phone observation be combined correctly. The covariance of the estimate is the inverse of the \textbf{Fisher information} $J^\top\Sigma^{-1}J$ (the Cram\'er--Rao bound). Information from independent sources \emph{adds}, which is the formal reason fusion helps.
+
+%=====================================================================
+\part{One camera}
+%=====================================================================
+\section{The pinhole camera}
+\subsection{Projection}
+A point $\bm X_c=(X_c,Y_c,Z_c)$ in front of the camera projects to
+\begin{equation}
+u=f\frac{X_c}{Z_c}+c_x,\qquad v=f\frac{Y_c}{Z_c}+c_y,
+\qquad\text{i.e.}\quad \lambda\begin{pmatrix}u\\v\\1\end{pmatrix}=K(R\bm X+\bm t),\ K=\begin{pmatrix}f&0&c_x\\0&f&c_y\\0&0&1\end{pmatrix}.
+\end{equation}
+The focal length in pixels follows from the horizontal field of view: $f=\frac{W/2}{\tan(\mathrm{HFOV}/2)}$. For a 4K CCTV ($W=3840$) with $95^\circ$ HFOV, $f\approx1759$\px; for our phone ($W=1920$, $66^\circ$), $f\approx1478$\px.
+
+\subsection{Ground sample distance}
+\label{sec:gsd}
+A pixel at distance $Z$ covers $Z/f$ metres. This \textbf{ground sample distance} (GSD) is the single most important number in this project:
+\begin{center}\small
+\begin{tabular}{lccc}
+\toprule
+Camera & $f$ (px) & $Z$ & GSD\\
+\midrule
+CCTV 1080p, $95^\circ$ & 880 & 3.6 m & 4.1 mm/px\\
+CCTV 4K, $95^\circ$ & 1759 & 3.6 m & 2.0 mm/px\\
+Phone, $66^\circ$ & 1478 & 0.7 m & 0.47 mm/px\\
+\bottomrule
+\end{tabular}
+\end{center}
+By propagation (Section~\ref{sec:prop}), a corner located to $\sigma_u$ pixels has a \textbf{lateral} position error
+\begin{equation}
+\sigma_{\perp}=\frac{Z}{f}\,\sigma_u .
+\label{eq:lateral}
+\end{equation}
+At 0.7\,px on the 4K CCTV that is 1.4\,mm per corner; on the phone it is 0.33\,mm.
+
+\subsection{Lens distortion and pixel conventions}
+Real lenses bend rays. The Brown--Conrady model distorts the normalised coordinates $(x,y)=(X_c/Z_c,Y_c/Z_c)$:
+\begin{equation}
+x_d=x(1+k_1r^2+k_2r^4+k_3r^6)+2p_1xy+p_2(r^2+2x^2),\quad r^2=x^2+y^2,
+\end{equation}
+and similarly for $y_d$. Calibration (Zhang's method: several views of a flat checkerboard) estimates $K$ and the $k_i,p_i$.
+
+\begin{pitfall}
+\textbf{Half-pixel conventions.} OpenCV puts the centre of the top-left pixel at $(0,0)$; COLMAP puts it at $(0.5,0.5)$. Mixing them shifts every point by half a pixel, which is 1\,mm at the CCTV's GSD. Our code converts at the boundary (\texttt{e2e.py}: $c_x^{\text{COLMAP}}=c_x^{\text{OpenCV}}+0.5$).
+\end{pitfall}
+
+\section{What one camera cannot see}
+\subsection{The size--distance ambiguity}
+Projection divides by $Z_c$. Scaling a point by $\lambda$ about the camera centre, $\bm X_c\to\lambda\bm X_c$, leaves $(u,v)$ unchanged. So \emph{one image cannot tell a small near object from a large far one}. A single camera gives each point's \textbf{ray}, not its position on the ray.
+
+\begin{intuition}
+A camera measures angles, not lengths. To get a length you need something metric: a known distance, a known plane, a known object size, or a second viewpoint at a known baseline.
+\end{intuition}
+
+\subsection{Breaking the ambiguity with a known plane}
+If a point is known to lie on a plane $\bm n^\top\bm X=d$ (the floor or a table), intersect its ray $\bm X=\bm C+\mu\bm r$ with the plane: $\mu=(d-\bm n^\top\bm C)/(\bm n^\top\bm r)$. Let the ray meet the plane at grazing angle $\alpha$. A lateral error $\sigma_\perp$ then stretches along the plane by $1/\sin\alpha$:
+\begin{equation}
+\sigma_{\text{plane}}\approx\frac{Z\sigma_u}{f\sin\alpha}.
+\end{equation}
+A ceiling-mounted CCTV looking down at about $30^\circ$ gives $1/\sin\alpha\approx2$. This is single-view metrology (Criminisi, Reid and Zisserman, 2000): with a known ground plane, one calibrated camera measures footprints and, via vertical lines, heights.
+
+\begin{inproject}
+\texttt{cctv\_mono} in \texttt{levelA.py} fits a box (centre, yaw, $L,W,H$) to the CCTV pixels of its visible corners, with the bottom on the known table plane. Error grows linearly with $\sigma_u$ and with $1/\text{resolution}$, exactly as Equation~\eqref{eq:lateral} predicts (report, A1).
+\end{inproject}
+
+\subsection{Pose from a known target (PnP)}
+\label{sec:pnp}
+If the camera sees a target of known geometry (a square marker of side $S$), the pose $(R,\bm t)$ that best reprojects its corners is the \textbf{Perspective-n-Point} solution. Its precision differs sharply by direction:
+\begin{itemize}[nosep]
+\item \textbf{lateral} (across the ray): Equation~\eqref{eq:lateral}, sub-millimetre;
+\item \textbf{depth} (along the ray): the depth comes from the apparent size $s=fS/Z$ pixels. Propagation gives $\sigma_Z/Z=\sigma_s/s$, and with $\sigma_s\approx\sqrt2\sigma_u$,
+\begin{equation}
+\sigma_Z\approx\frac{\sqrt2\,Z^2\sigma_u}{fS}.
+\label{eq:pnpdepth}
+\end{equation}
+\end{itemize}
+\begin{example}[The CCTV tracking the phone]
+A cube marker with $S=80$\,mm at $Z=3.6$\,m on the 4K CCTV ($f=1759$): $s\approx39$\px. With $\sigma_u=0.3$\px, $\sigma_\perp=0.6$\,mm but $\sigma_Z\approx\sqrt2\cdot3600^2\cdot0.3/(1759\cdot80)\approx39$\,mm. The depth is about 60 times worse than the lateral position.
+\end{example}
+
+\subsection{The planar-pose ambiguity}
+For a small, nearly fronto-parallel square, two poses (mirror-like tilts) reproject almost equally well (Schweighofer and Pinz 2006; IPPE, Collins and Bartoli 2014). A solver may pick the wrong one, which shifts the estimated camera position by centimetres to decimetres. Seeing two cube faces at once removes the ambiguity; with one face, robust rejection over many frames handles it.
+
+\begin{inproject}
+Without rejection, one flipped frame ruined the scale (Level-A mean error 500\,mm). \texttt{umeyama\_robust} in \texttt{geometry.py} discards such frames by iteratively thresholding residuals at three times the median.
+\end{inproject}
+
+%=====================================================================
+\part{Two and more cameras}
+%=====================================================================
+\section{Triangulation}
+Two calibrated cameras that see the same point give two rays; the point is where they (nearly) meet. The linear (DLT) method stacks, for each view, the two equations $u\,\bm p_3^\top\tilde{\bm X}-\bm p_1^\top\tilde{\bm X}=0$, $v\,\bm p_3^\top\tilde{\bm X}-\bm p_2^\top\tilde{\bm X}=0$ (with $\bm p_k^\top$ the rows of $P=K[R|\bm t]$), and takes the SVD null vector. We then refine by Gauss--Newton on reprojection error, which is the maximum-likelihood triangulation.
+
+\section{Stereo depth precision}
+For two parallel cameras a baseline $B$ apart, depth follows from the disparity $d=fB/Z$. Propagation gives
+\begin{equation}
+\sigma_Z=\frac{Z^2}{fB}\,\sigma_d .
+\label{eq:stereo}
+\end{equation}
+Depth error grows with the \emph{square} of distance. Convergent cameras behave similarly, with $B$ replaced by the effective baseline perpendicular to the viewing direction.
+
+\begin{example}[Two CCTVs in opposite corners]
+Each object corner is about 3.6\,m from both cameras, and the cameras are about 6\,m apart with a large convergence angle. Depth then becomes comparable to lateral precision, so stereo removes the size--distance ambiguity but cannot beat Equation~\eqref{eq:lateral}: about 1.4\,mm per corner at 0.7\,px. In the report (A1), two CCTVs improve the mean error only from 1.16 to 0.83\,mm, because both are limited by the 2\,mm GSD.
+\end{example}
+
+\section{Photogrammetric networks}
+With $k$ convergent images of a point at scale number $S_c=Z/f$, Fraser's design rule is
+\begin{equation}
+\sigma_{XYZ}\approx\frac{q\,S_c\,\sigma_u}{\sqrt k},\qquad q\approx0.4\text{--}0.8 .
+\end{equation}
+Three levers follow: get closer (smaller $S_c$), take more images ($k$), and use a strong convergent geometry (small $q$). The phone pulls all three: it is 5 times closer than the CCTV and gives dozens of images from all around. That is why the \emph{shape} must come from the phone.
+
+\section{Motion capture as the existence proof}
+Optical motion-capture systems (Vicon, OptiTrack) reach 0.1--0.3\,mm with many \emph{fixed} cameras. They manage this because they meet every condition above: short range, many views ($k$ large), and engineered, retro-reflective, unbiased targets. A single corner CCTV meets none of them, so it cannot be the source of millimetre precision. It \emph{can} still be the source of millimetre \emph{accuracy of scale}, as Part V shows.
+
+%=====================================================================
+\part{Structure from motion and bundle adjustment}
+%=====================================================================
+\section{The incremental SfM pipeline}
+COLMAP (Sch\"onberger and Frahm 2016), which we use through \texttt{pycolmap}, runs these steps:
+\begin{enumerate}[nosep]
+\item \textbf{Features:} SIFT keypoints (Lowe 2004), each with a 128-D descriptor, located to sub-pixel accuracy.
+\item \textbf{Matching:} nearest-neighbour descriptor matching between all image pairs, then geometric verification by RANSAC on the essential or fundamental matrix.
+\item \textbf{Initialisation:} a well-matched pair gives relative pose (essential matrix) and first points (triangulation).
+\item \textbf{Registration:} each new image is placed by PnP against the existing 3-D points.
+\item \textbf{Triangulation} of new points, then \textbf{bundle adjustment} (local and global).
+\end{enumerate}
+
+\section{Gauge freedom: why SfM has no scale}
+\label{sec:gauge}
+\begin{proposition}
+If $\{R_i,\bm t_i,\bm X_j\}$ explains all image observations, so does $\{R_iQ^\top,\ \lambda\bm t_i-R_iQ^\top\bm T,\ \lambda Q\bm X_j+\bm T\}$ for any rotation $Q$, translation $\bm T$ and scale $\lambda>0$ (7 degrees of freedom).
+\end{proposition}
+\begin{proof}
+$R_iQ^\top(\lambda Q\bm X_j+\bm T)+\lambda\bm t_i-R_iQ^\top\bm T=\lambda(R_i\bm X_j+\bm t_i)$. This is the original camera-frame point times $\lambda$, which projects to the same pixel.
+\end{proof}
+So a reconstruction from images alone is defined only up to a \textbf{similarity}. Its dimensions are correct only up to one unknown factor $s$. If $s$ is wrong by $\varepsilon$, every dimension is wrong by $\varepsilon L$:
+\begin{equation}
+\delta L=\varepsilon L\qquad(\varepsilon=1\%,\ L=300\mm\Rightarrow\delta L=3\mm).
+\end{equation}
+\begin{intuition}
+The whole problem is: \emph{find one number, the scale, to better than 0.3\%}. Everything else (shape) the phone already does well.
+\end{intuition}
+
+\section{Bundle adjustment}
+\label{sec:ba}
+\subsection{The cost}
+Bundle adjustment (Triggs et al.\ 2000) minimises the weighted reprojection error over all poses and points (maximum likelihood, Section~\ref{sec:prop}):
+\begin{equation}
+\min_{\{R_i,\bm t_i\},\{\bm X_j\}}\ \sum_{(i,j)}\rho\Big(\big\|\tfrac{\pi(K,R_i\bm X_j+\bm t_i)-\bm z_{ij}}{\sigma}\big\|^2\Big).
+\end{equation}
+\subsection{Jacobians}
+With the left perturbation $R\leftarrow\exp([\delta\bm\omega]_\times)R$, $\bm t\leftarrow\bm t+\delta\bm t$ and $\bm X_c=R\bm X+\bm t$:
+\begin{equation}
+\frac{\partial\bm X_c}{\partial\delta\bm\omega}=-[R\bm X]_\times,\qquad\frac{\partial\bm X_c}{\partial\delta\bm t}=I,\qquad\frac{\partial\bm X_c}{\partial\bm X}=R,
+\end{equation}
+and the chain rule multiplies these by $\partial\bm u/\partial\bm X_c$, the $2\times3$ derivative of the projection.
+
+\subsection{Gauss--Newton and Levenberg--Marquardt}
+Linearising the residuals $\bm r(\bm\theta+\delta)\approx\bm r+J\delta$ and minimising gives the normal equations $J^\top J\,\delta=-J^\top\bm r$. Levenberg--Marquardt adds damping, $(J^\top J+\lambda\,\mathrm{diag}(J^\top J))\delta=-J^\top\bm r$. It raises $\lambda$ when a step fails (behaving like gradient descent) and lowers it when a step succeeds (behaving like Gauss--Newton). Damping also keeps the system solvable along the 7 gauge directions of Section~\ref{sec:gauge}.
+
+\subsection{The Schur complement}
+Order the unknowns as cameras $\bm c$ (6 per frame) and points $\bm p$ (3 each). The normal matrix has the block form
+\begin{equation}
+\begin{pmatrix}A&B\\B^\top&C\end{pmatrix}\begin{pmatrix}\delta\bm c\\\delta\bm p\end{pmatrix}=-\begin{pmatrix}\bm g_c\\\bm g_p\end{pmatrix},
+\end{equation}
+where $C$ is \emph{block-diagonal}: each point's $3\times3$ block is independent of the others. Eliminating points gives the reduced camera system
+\begin{equation}
+(A-BC^{-1}B^\top)\,\delta\bm c=-(\bm g_c-BC^{-1}\bm g_p),\qquad \delta\bm p=C^{-1}(-\bm g_p-B^\top\delta\bm c).
+\end{equation}
+With 50 frames that is a $300\times300$ dense system, regardless of how many thousand points there are.
+
+\begin{inproject}
+Our first BA used scipy's trust-region solver with an iterative (LSMR) linear solve. It was slow, and on the scale-free problem it returned garbage (37\,m ``lengths''). Writing LM with an analytic Jacobian and the Schur complement (\texttt{ba2.py}) cut the time by about 8 times and gave correct results. An ill-conditioned problem needs an exact linear solve.
+\end{inproject}
+
+\subsection{Robust losses}
+SfM tracks contain wrong matches. The Huber loss is quadratic for small residuals and linear for large ones, so an outlier's pull is bounded. It is solved by \textbf{iteratively reweighted least squares}: each residual of norm $e$ gets weight $w=\min(1,k/e)$, and the weighted problem is re-solved.
+
+%=====================================================================
+\part{Where the metric scale comes from}
+%=====================================================================
+\section{The options}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}lYl@{}}
+\toprule
+Source & Mechanism & Typical $\varepsilon$\\
+\midrule
+Phone IMU / AR (VIO) & accelerometer double integration fused with vision & 1--3\%\\
+Learned metric depth & a network predicts metric depth & a few \%\\
+Printed scale bar / marker & known distance between two triangulated points & 0.05--0.3\%\\
+CCTV tracks the phone & known CCTV calibration + marker on the phone & this work\\
+CCTV sees the object & CCTV pixels of object corners & weak (see below)\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Two-step fusion: Umeyama alignment}
+\label{sec:umeyama}
+SfM gives camera centres $\bm x_i$ in arbitrary units. The CCTV, tracking a marker cube rigidly fixed to the phone, gives the same centres $\bm y_i$ in metres. We look for the similarity minimising $\sum_i\|\bm y_i-(sR\bm x_i+\bm T)\|^2$.
+\subsection{Closed-form solution}
+Centre both sets: $\bm x_i'=\bm x_i-\bar{\bm x}$, $\bm y_i'=\bm y_i-\bar{\bm y}$. Let $\Sigma=\frac1N\sum\bm y_i'\bm x_i'^\top=UDV^\top$ (SVD). Then
+\begin{equation}
+R=USV^\top,\quad s=\frac{\mathrm{tr}(DS)}{\frac1N\sum\|\bm x_i'\|^2},\quad\bm T=\bar{\bm y}-sR\bar{\bm x},
+\end{equation}
+with $S=\mathrm{diag}(1,1,\det(UV^\top))$ preventing a reflection (Umeyama 1991).
+
+\subsection{How precise is the scale?}
+\label{sec:scalevar}
+Write $\bm y_i'=sR\bm x_i'+\bm e_i$ with noise $\bm e_i$. Holding $R$ at its true value, the least-squares scale is $\hat s=\sum\langle\bm y_i',R\bm x_i'\rangle/\sum\|\bm x_i'\|^2$, so
+\begin{equation}
+\hat s-s=\frac{\sum_i\langle\bm e_i,R\bm x_i'\rangle}{\sum_i\|\bm x_i'\|^2}
+\quad\Longrightarrow\quad
+\frac{\sigma_{\hat s}}{s}\approx\frac{\sigma_{\text{rad}}}{r_{\text{rms}}\sqrt N},
+\label{eq:scalevar}
+\end{equation}
+where $r_{\text{rms}}$ is the RMS distance of the trajectory from its centroid (in metres), and $\sigma_{\text{rad}}$ is the noise \emph{along the radial directions} $R\bm x_i'/\|\bm x_i'\|$. Only the noise component that points away from the centroid changes the apparent size of the trajectory.
+
+\begin{intuition}
+The CCTV's error is a thin needle along its line of sight (Section~\ref{sec:pnp}): about 30\,mm deep but under 1\,mm wide. If the phone moves \emph{across} the CCTV's view, the trajectory's radial directions are mostly lateral, so $\sigma_{\text{rad}}$ is the small lateral error. \textbf{Move the phone across the CCTV's line of sight, not towards it.}
+\end{intuition}
+
+\begin{example}
+$N=50$ frames, $r_{\text{rms}}=0.6$\,m, effective $\sigma_{\text{rad}}=10$\,mm (a mix of needle directions): $\sigma_s/s\approx10/(600\sqrt{50})=0.24\%$, which is 0.7\,mm on a 300\,mm box. Purely lateral motion would give about 0.02\%.
+\end{example}
+
+\section{One-step fusion: joint bundle adjustment}
+\label{sec:jointba}
+Two-step fusion throws information away: it collapses each CCTV frame into a point estimate and then weights all directions equally. The joint BA instead adds the CCTV's raw pixel observations of the cube corners to the phone's bundle adjustment. The cube corner $\bm Y_k$ (known, in the cube frame) sits at $\bm Y_k^{c}=R_{cc}\bm Y_k+\bm t_{cc}$ in the phone-camera frame (the hand--eye transform), and therefore at
+\begin{equation}
+\bm X_w=R_i^\top(\bm Y_k^c-\bm t_i)
+\end{equation}
+in the world, which the calibrated CCTV must project to the observed pixel. The total cost is
+\begin{equation}
+\sum_{(i,j)}\Big\|\tfrac{\pi_h(R_i\bm X_j+\bm t_i)-\bm z_{ij}}{\sigma_h}\Big\|^2+\sum_{(i,k)}\Big\|\tfrac{\pi_{\text{cctv}}(R_i^\top(\bm Y_k^c-\bm t_i))-\bm w_{ik}}{\sigma_c}\Big\|^2 .
+\end{equation}
+All unknowns now live in the CCTV's metric world frame, so there is no gauge freedom. The derivatives of the second term are $\partial\bm X_w/\partial\delta\bm\omega=R_i^\top[\bm Y_k^c-\bm t_i]_\times$ and $\partial\bm X_w/\partial\delta\bm t=-R_i^\top$.
+
+\begin{intuition}
+The joint BA lets each pixel speak with its true weight in its true direction. Every CCTV pixel constrains the cube \emph{laterally} very well, and the phone's rigid trajectory ties all frames together. The optimiser automatically uses the lateral information and ignores the weak depth direction. This is why, in the report, it beats two-step alignment and is far less sensitive to a CCTV focal-length error.
+\end{intuition}
+
+\section{Systematic errors that do not average out}
+\label{sec:syst}
+\subsection{CCTV focal length}
+If the CCTV's believed focal length is $f(1+\delta)$, PnP returns depths $Z(1+\delta)$, because depth comes from apparent size, which scales with $f$. Lateral angles barely change. The tracked trajectory is stretched by $(1+\delta)$ along the CCTV rays, so the scale error is about $\delta\cdot w_{\text{ray}}$, where $w_{\text{ray}}$ is the fraction of trajectory variance along the rays. The joint BA, by contrast, can explain the cube's pixels with lateral information and is much less affected.
+\subsection{Cube print size and hand--eye offset}
+A cube printed $\delta$ too large gives the same along-ray stretch as a focal error. An error in the hand--eye offset $\bm t_{cc}$ adds a fixed offset in the phone frame; because the phone rotates as it orbits, the offset averages towards zero in the scale but adds a little noise.
+\subsection{Time synchronisation}
+If the CCTV frame is $\Delta t$ older than the phone frame and the phone moves at speed $v$, the tracked position lags by $v\Delta t$ along the \emph{tangent} of the path. On an orbit the tangent is perpendicular to the radius from the centroid, so by Equation~\eqref{eq:scalevar} it does not change the scale to first order. It shows up mostly as a small rotation of the alignment.
+
+\section{Why ``the CCTV gives the object's global coordinates'' is weak}
+Adding the CCTV's pixels of the object's own corners to the BA also fixes the scale, but through the object's apparent size in the CCTV, which is only $L/\text{GSD}\approx150$\,px for a 300\,mm box. A 0.7\,px corner error then gives roughly $0.5\%$ per edge. Compare this with tens of observations of an engineered marker per frame, over 50 frames, for the cube. The object corners are also hard to detect exactly (texture, rounded edges, occlusion).
+
+%=====================================================================
+\part{Fiducial markers and the corner bias}
+%=====================================================================
+\section{How ArUco is detected}
+The image is adaptively thresholded, quadrilateral contours are found, the inside is sampled into a bit grid and matched against the dictionary. The four outer corners of the black square are then refined to sub-pixel accuracy by one of:
+\begin{description}[nosep]
+\item[SUBPIX] OpenCV \texttt{cornerSubPix}: it finds the point $\bm q$ where image gradients $\nabla I(\bm p)$ around it are orthogonal to $\bm p-\bm q$, solving $\sum_{\bm p}\nabla I\nabla I^\top\bm q=\sum_{\bm p}\nabla I\nabla I^\top\bm p$;
+\item[CONTOUR] fits lines to the contour pixels;
+\item[APRILTAG] fits lines to the four edges using sub-pixel gradients and intersects them.
+\end{description}
+
+\section{Why SUBPIX is biased on a marker corner}
+\label{sec:cornerbias}
+\texttt{cornerSubPix} is exact for a checkerboard \textbf{X-corner}, whose two dark and two light quadrants are symmetric. A marker's outer corner is an \textbf{L-corner}: one dark quadrant against three light ones. Blur spreads the dark quadrant's edges. Along both edges, the gradient-weighted ``centre'' then lies slightly \emph{inside} the dark square, along the corner's bisector. The bias $b$ is a fixed fraction of a pixel (we measured 0.25--0.5\,px with $\sigma_{\text{blur}}=0.7$\,px). It does not average out over frames.
+
+\subsection{From corner bias to scale bias}
+Each corner moves inward by $b$ along the diagonal, so each side shrinks by about $\sqrt2\,b$. The marker looks $\sqrt2b/s$ smaller, and PnP places it that much farther away:
+\begin{equation}
+\frac{\delta Z}{Z}\approx+\frac{\sqrt2\,b}{s}.
+\label{eq:cornerbias}
+\end{equation}
+\begin{example}
+$b=0.3$\px, $s=39$\px: $\delta Z/Z\approx1.1\%$. At 3.6\,m that is a 39\,mm depth over-estimate, and through Section~\ref{sec:syst} a scale error of order 1\%. That is 3\,mm on a 300\,mm box.
+\end{example}
+\begin{inproject}
+We observed exactly this: +13 to +40\,mm along-ray error in every CCTV frame, and a 1.3\% scale error with SUBPIX. With APRILTAG refinement the bias fell below 0.1\px and the scale error to 0.02\%. The FMAC benchmark (2025) reports the same systematic ArUco depth over-estimation; Equation~\eqref{eq:cornerbias} explains it. Because $b$ is roughly constant in pixels, a bigger marker (larger $s$) reduces the relative bias.
+\end{inproject}
+
+%=====================================================================
+\part{From a point cloud to length, breadth and height}
+%=====================================================================
+\section{The support plane}
+The object rests on a table or the floor. In a gravity-aligned frame (the CCTV world frame, or the phone's IMU gravity) the support is the \textbf{lowest} dense horizontal layer that extends well beyond the object.
+\begin{pitfall}
+``Largest plane'' is the wrong rule. A textured box top can hold more SIFT points than a weakly textured wooden table. Our first version picked the box top, and a RANSAC version picked a spurious tilted plane through sparse points. Both gave errors of centimetres.
+\end{pitfall}
+RANSAC needs $N=\log(1-p)/\log(1-w^3)$ trials to draw, with probability $p$, at least one all-inlier triple when the inlier fraction is $w$. For $w=0.3$ and $p=0.999$ that is about 250.
+
+\section{Segmenting the object}
+Points above the plane are projected onto it and rasterised (5\,mm cells). A morphological \textbf{closing} (dilation then erosion with a 3\,cm disk) bridges the gaps between texture-bound SIFT points on one object, while separate objects more than 3\,cm apart stay separate. The connected component under the CCTV's ROI is the object. The CCTV's role here is \emph{which object, roughly where}: about 5\,mm ROI error, which is more than enough.
+
+\section{Three dimension estimators}
+\subsection{Extent (extreme points) and the extreme-value bias}
+The minimum-area rectangle of the footprint plus the maximum height uses only the outermost points. If each surface point has noise $\sigma$, the maximum of $n$ Gaussian deviations is about
+\begin{equation}
+\E\big[\max_{i\le n}e_i\big]\approx\sigma\sqrt{2\ln n},
+\end{equation}
+so each face is pushed outward. For $n=1000$, $\sigma=1$\,mm that is 3.7\,mm per face, or about 7\,mm per dimension, before counting outliers. On rendered images the extent was off by +19 to +59\,mm.
+\subsection{Trimmed extent}
+Percentiles instead of extremes resist outliers, but they bias inward by an amount that depends on point density near the edges. We measured +5 to +7\,mm.
+\subsection{Robust cuboid fit}
+Fit a box (centre, yaw, $L,W,H$, bottom on the plane) by minimising a robust function of each point's \textbf{signed distance} to the box surface,
+\begin{equation}
+\mathrm{sdf}(\bm q)=\big\|\max(|\bm q|-\bm h,\bm 0)\big\|+\min\big(\max_k(|q_k|-h_k),0\big),
+\end{equation}
+with $\bm q$ the point in box coordinates and $\bm h$ the half-sizes. Every point on a face contributes, so a face's offset is known to $\sigma_p/\sqrt{n_{\text{face}}}$, and a dimension measured between two opposite faces to
+\begin{equation}
+\sigma_L=\sigma_p\sqrt{\frac1{n_1}+\frac1{n_2}} .
+\end{equation}
+With $\sigma_p=1$\,mm and 100 points per face, that is 0.14\,mm.
+\subsection{Observability and free space}
+A dimension is measured only if \emph{both} opposite faces are seen. If one face is never observed, nothing stops the box from growing in that direction. Our first rendered test, with a $200$--$300^\circ$ orbit, had one face with a single point, and the length came out 6\,mm long. Two remedies:
+\begin{enumerate}[nosep]
+\item \textbf{Capture protocol:} a full orbit ($\ge300^\circ$).
+\item \textbf{Free-space constraint:} table points seen next to the object cannot be under the box (the camera saw through to them). Adding the penalty $\min(\mathrm{sdf}_{2D},0)$ for those points bounds the unseen face.
+\end{enumerate}
+We also report per-face inlier counts, so an unobservable dimension is flagged rather than silently guessed.
+
+%=====================================================================
+\part{The simulator}
+%=====================================================================
+\section{Why simulate, and how}
+Millimetre claims need ground truth better than a millimetre. A renderer gives exact geometry, exact camera poses and exact object sizes, and lets us switch each error source on and off. We use two levels:
+\begin{itemize}[nosep]
+\item \textbf{Level A:} exact projections plus Gaussian pixel noise, with no images. It isolates the estimation geometry and is fast enough for thousands of trials.
+\item \textbf{Level B:} rendered images processed by the real pipeline (SIFT, COLMAP, ArUco, PnP, BA). It adds the errors of real detectors (corner bias, SIFT localisation, wrong matches, missing texture).
+\end{itemize}
+\section{Rendering planes exactly}
+Every surface is a textured planar quad $\bm X(a,b)=\bm P_0+a\bm U/w+b\bm V/h$. The map from texture pixel $(a,b)$ to image pixel is a homography,
+\begin{equation}
+H=K\big[R\bm U/w\ \ R\bm V/h\ \ R\bm P_0+\bm t\big],
+\end{equation}
+so \texttt{cv2.warpPerspective} renders it exactly. For the depth test, a plane $\bm n_c^\top\bm X_c=d_c$ in camera coordinates and a pixel ray $\bm X_c=Z\,K^{-1}(u,v,1)^\top$ give
+\begin{equation}
+\frac1Z=\frac{\bm n_c^\top K^{-1}(u,v,1)^\top}{d_c},
+\end{equation}
+which is \emph{affine} in $(u,v)$. A per-face, per-pixel z-buffer is therefore exact and cheap. We render at twice the resolution and area-downsample (anti-aliased edges), apply lens distortion with \texttt{cv2.remap}, then blur, vignetting, shot and read noise, and JPEG compression.
+\begin{pitfall}
+For the texture to look un-mirrored from outside, the visible normal must be $\bm V\times\bm U$, not $\bm U\times\bm V$. A mirrored ArUco is a different code and is not detected.
+\end{pitfall}
+
+%=====================================================================
+\part{Evaluation statistics}
+%=====================================================================
+\section{Metrics}
+For each trial and dimension the signed error is $e=\hat L-L$. We report the mean absolute error (MAE), RMSE, bias (mean signed error), the 95th percentile of the \emph{worst} of the three dimensions per trial (p95), and the fraction of trials whose three errors are all within 1\,mm. The last is the honest ``mm-level'' success rate.
+\section{Monte Carlo}
+Each setting is repeated with independent random seeds (new trajectory, new noise, new feature layout). With $n$ trials, the standard error of an MAE is about $\mathrm{SD}/\sqrt n$; with 30 trials, differences smaller than about 20\% of the MAE should not be over-interpreted. Sweeps vary one factor at a time around a default, which shows sensitivities but not interactions.
+
+%=====================================================================
+\part{Your questions}
+%=====================================================================
+\begin{query}{Can a corner CCTV plus a hand-held camera measure any object to the millimetre? (3 Nov 2026)}
+\textbf{Short answer.} Yes for well-textured, box-like objects in simulation, but with the roles reversed from the intuition, and only if the systematic errors are controlled.
+
+\textbf{Why the roles reverse.} The CCTV's pixel is about 2\,mm on the object (Section~\ref{sec:gsd}) and it cannot see depth (one view), so it cannot \emph{be} the precise sensor. The phone is 5 times closer and sees the object from all around, so it gives the \emph{shape} to a fraction of a millimetre, but with no scale (Section~\ref{sec:gauge}). The CCTV is calibrated in a metric room frame, so it supplies the \textbf{scale and the frame}: by tracking a marker cube on the phone over many frames, it pins the scale to about 0.02--0.2\%.
+
+\textbf{What matters most.} (1) Fuse in one joint bundle adjustment (Section~\ref{sec:jointba}). (2) Use unbiased marker corners (Section~\ref{sec:cornerbias}). (3) Move the phone across the CCTV's view and all the way round the object (Sections~\ref{sec:scalevar}, VII). (4) Measure with a cuboid fit, not extreme points.
+
+\textbf{Open.} Real images (rolling shutter, motion blur, specular and textureless objects), non-box shapes, and an independent caliper ground truth.
+\end{query}
+
+\end{document}
