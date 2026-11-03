@@ -1,1 +1,8 @@
-(pending)
+\textbf{Findings (A0).}
+\begin{itemize}[nosep]
+\item \textbf{The CCTV alone is not millimetre-accurate}: 1.19\,mm mean error, but a 4.2\,mm p95 worst error, and only 15\% of trials have all three dimensions within 1\,mm. A second CCTV (stereo, no plane prior) helps only modestly (0.85\,mm, 25\%), because both cameras are limited by the same 2\,mm pixel footprint.
+\item \textbf{Phone shape is essentially perfect in the ideal model} (0.006\,mm with oracle scale). All the difficulty is in the scale. A 1\%-noisy VIO-like scale gives 1.63\,mm, the worst of all methods.
+\item \textbf{Fusion through the tracking cube reaches 0.05\,mm (joint BA) or 0.19\,mm (two-step Umeyama), with 100\% of trials within 1\,mm.} Joint BA is about 3.5 times better than two-step alignment at the same inputs, as the information argument predicts (theory notes, Part V).
+\item \textbf{The literal version of the intuition}, with CCTV pixels of the object's own corners as global coordinates, also fixes scale but only to 0.78\,mm (53\% within 1\,mm), as the apparent-size argument predicts.
+\item Level A is idealised (unbiased noise, perfect calibration, exact correspondences); Level B adds the real detectors.
+\end{itemize}

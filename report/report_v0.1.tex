@@ -14,7 +14,7 @@
 \usetikzlibrary{arrows.meta,positioning,calc}
 \usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
 
-\graphicspath{{figures/}}
+\graphicspath{{figures/v0.1/}}
 \newcommand{\reportversion}{0.1}
 \newcommand{\reportdate}{4 November 2026}
 \newcommand{\mm}{\,mm}
@@ -57,7 +57,22 @@ Version & Date & Changes\\
 %=====================================================================
 \section{Summary}
 \label{sec:summary}
-\input{summary.tex}
+%% --- inlined from summary.tex
+\textbf{The problem.} Measure the length, breadth and height of objects in a room to millimetre accuracy, using a fixed corner camera (CCTV) and a hand-held phone or webcam.
+
+\textbf{The central finding: the roles are the reverse of the original intuition.} The CCTV's pixel covers about 2\,mm (4K) to 4\,mm (1080p) of an object 3.6\,m away, and a single fixed view has no depth. So the CCTV cannot be the precise sensor. The phone, 5 times closer and moving all around the object, gives precise \emph{shape} but no \emph{scale}. The CCTV, calibrated in a metric room frame, can supply exactly what the phone lacks, scale and global frame, by tracking a small marker cube mounted on the phone.
+
+\textbf{What this version establishes (all in simulation).}
+\begin{itemize}[nosep]
+\item A complete, working pipeline: exact renderer, COLMAP SfM, ArUco cube tracking, a custom joint bundle adjustment that fuses phone features with CCTV cube pixels, and robust primitive fitting.
+\item \textbf{End to end on rendered images, the joint fusion measures every dimension of 18/18 boxes within 1\,mm} (MAE 0.19--0.33\,mm, worst 0.81\,mm) and cylinders at 0.20--0.26\,mm. The CCTV alone gives 1.2\,mm mean but 4.2\,mm p95 (15\% of trials within 1\,mm), two CCTVs 0.85\,mm (25\%), and phone IMU-like scale 0.9--3.7\,mm.
+\item \textbf{Joint bundle adjustment beats two-step alignment}: 3.5 times lower error in Level A, robust where two-step alignment collapses (noisy or small cube), and nearly insensitive to CCTV focal-length and rotation errors.
+\item \textbf{A newly explained systematic error}: OpenCV's default ArUco corner refinement is biased 0.1--0.5\,px inward, which inflates PnP depth by about 1\% and, end to end, raises fusion error from 0.33 to 1.6--2.7\,mm. Edge-line (AprilTag-style) refinement removes it.
+\item \textbf{The limiting factors are now known}: the physical size of the tracked cube (a size error $\delta$ becomes a scale error of exactly $\delta$), the phone's focal length (self-calibrate it), orbit coverage ($\ge 260^\circ$), surface texture, and the dimension estimator (extreme points: 31\,mm; cuboid fit: 0.26\,mm).
+\end{itemize}
+
+\textbf{What is not yet known.} Whether this holds on real cameras (rolling shutter, real lenses, exposure, specular or plain objects), for free-form objects, and against learned feed-forward models. The next version should be a real capture with caliper ground truth.
+
 
 %=====================================================================
 \section{The problem and the original intuition}
@@ -193,7 +208,20 @@ Exact projections with Gaussian pixel noise; no images. Default: 300$\times$200$
 
 \subsection{Baseline comparison (A0)}
 \begin{table}[H]\centering\small
-\input{tables/A0.tex}
+%% --- inlined from tables/A0.tex
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+Method & MAE & RMSE & bias $(L,W,H)$ & p95 worst & $\le$1\,mm\\
+ & mm & mm & mm & mm & \%\\\midrule
+Phone SfM, oracle scale & 0.01 & 0.01 & -0.00, -0.00, -0.00 & 0.02 & 100\\
+Phone SfM + printed marker & 0.02 & 0.02 & -0.00, -0.00, +0.00 & 0.06 & 100\\
+Fusion: joint BA (CCTV cube) & 0.05 & 0.07 & -0.00, -0.00, -0.00 & 0.19 & 100\\
+Fusion: CCTV cube + Umeyama & 0.19 & 0.25 & -0.04, -0.03, -0.02 & 0.70 & 100\\
+Fusion: CCTV object corners & 0.78 & 1.07 & +0.13, +0.08, +0.06 & 2.91 & 53\\
+Two CCTVs (stereo) & 0.85 & 1.10 & +0.06, +0.13, -0.10 & 2.49 & 25\\
+CCTV only (1 cam + plane) & 1.19 & 1.61 & +0.01, +0.13, +0.03 & 4.22 & 15\\
+Phone SfM + IMU scale (1\%) & 1.63 & 2.09 & +0.31, +0.21, +0.16 & 5.74 & 25\\
+\bottomrule\end{tabular}
+
 \caption{Level A baseline, 60 trials.}
 \label{tab:A0}
 \end{table}
@@ -202,7 +230,16 @@ Exact projections with Gaussian pixel noise; no images. Default: 300$\times$200$
 \caption{Mean absolute dimension error per method (log scale). Dashed line: 1\,mm.}
 \label{fig:A0}
 \end{figure}
-\input{textA0.tex}
+%% --- inlined from textA0.tex
+\textbf{Findings (A0).}
+\begin{itemize}[nosep]
+\item \textbf{The CCTV alone is not millimetre-accurate}: 1.19\,mm mean error, but a 4.2\,mm p95 worst error, and only 15\% of trials have all three dimensions within 1\,mm. A second CCTV (stereo, no plane prior) helps only modestly (0.85\,mm, 25\%), because both cameras are limited by the same 2\,mm pixel footprint.
+\item \textbf{Phone shape is essentially perfect in the ideal model} (0.006\,mm with oracle scale). All the difficulty is in the scale. A 1\%-noisy VIO-like scale gives 1.63\,mm, the worst of all methods.
+\item \textbf{Fusion through the tracking cube reaches 0.05\,mm (joint BA) or 0.19\,mm (two-step Umeyama), with 100\% of trials within 1\,mm.} Joint BA is about 3.5 times better than two-step alignment at the same inputs, as the information argument predicts (theory notes, Part V).
+\item \textbf{The literal version of the intuition}, with CCTV pixels of the object's own corners as global coordinates, also fixes scale but only to 0.78\,mm (53\% within 1\,mm), as the apparent-size argument predicts.
+\item Level A is idealised (unbiased noise, perfect calibration, exact correspondences); Level B adds the real detectors.
+\end{itemize}
+
 
 \subsection{CCTV-only limits (A1)}
 \label{sec:A1}
@@ -218,7 +255,16 @@ Exact projections with Gaussian pixel noise; no images. Default: 300$\times$200$
 \caption{Sensitivity to CCTV calibration: focal-length error (left) and rotation error (right).}
 \label{fig:A1cal}
 \end{figure}
-\input{textA1.tex}
+%% --- inlined from textA1.tex
+\textbf{Findings (A1).} CCTV-only error is exactly proportional to $\sigma_u Z/f$: it halves when the resolution doubles and doubles when the corner noise doubles (the theory lines lie on the simulated curves). Reaching 1\,mm \emph{worst-case} from a corner CCTV would need about 0.1\,px corners on an 8K sensor, which real object corners (rounded, low contrast, partly occluded) do not provide.
+
+Calibration sensitivity separates the methods sharply:
+\begin{itemize}[nosep]
+\item A \textbf{2\% CCTV focal error} raises CCTV-only error from 1.16 to 4.23\,mm, Umeyama fusion from 0.18 to 1.08\,mm, and object-corner fusion from 0.84 to 4.27\,mm. \textbf{Joint BA goes only from 0.05 to 0.16\,mm.} A focal error stretches PnP depth but leaves lateral directions almost unchanged, and the joint BA takes its scale mainly from the lateral pixel information.
+\item A \textbf{CCTV rotation error of up to $1^\circ$ leaves the joint BA unchanged} (0.067\,mm at every level). An extrinsic error rotates the whole metric frame rigidly, and rigid motions do not change lengths. CCTV-only, which relies on the plane being where the calibration says, grows from 1.16 to 7.41\,mm.
+\end{itemize}
+\emph{Design rule:} for fusion, invest in the CCTV's \emph{intrinsic} calibration; its extrinsics matter only for global coordinates, not for dimensions.
+
 
 \subsection{Frames and coverage (A2)}
 \begin{figure}[H]\centering
@@ -227,7 +273,13 @@ Exact projections with Gaussian pixel noise; no images. Default: 300$\times$200$
 \caption{Error against the number of hand-held frames (left; dashed: $1/\sqrt N$) and orbit coverage (right).}
 \label{fig:A2}
 \end{figure}
-\input{textA2.tex}
+%% --- inlined from textA2.tex
+\textbf{Findings (A2).}
+\begin{itemize}[nosep]
+\item \textbf{Frames.} Umeyama error falls as $1/\sqrt N$ (0.51, 0.35, 0.24, 0.18\,mm for $N=$10, 20, 40, 80; dashed reference line), as Equation (scale variance) in the theory notes predicts. Joint BA starts lower and flattens (0.13 to 0.05\,mm). Even 10 frames give sub-millimetre mean error.
+\item \textbf{Coverage is decisive and is \emph{not} fixed by better scale.} With a $30$--$45^\circ$ arc, even the oracle-scale reconstruction has 2.45\,mm mean and 27\,mm p95 error, because faces the camera never saw cannot be measured. At $170$--$190^\circ$ the error is still 0.4\,mm mean, 3--6\,mm p95. Beyond $260^\circ$ every method reaches its floor. The capture protocol must require a near-complete orbit, and the app should check per-face coverage.
+\end{itemize}
+
 
 \subsection{Tracking-cube error sources (A3)}
 \begin{figure}[H]\centering
@@ -235,11 +287,26 @@ Exact projections with Gaussian pixel noise; no images. Default: 300$\times$200$
 \caption{Fusion error against cube corner noise, cube size, cube print-size error, hand--eye error and CCTV--phone time offset.}
 \label{fig:A3}
 \end{figure}
-\input{textA3.tex}
+%% --- inlined from textA3.tex
+\textbf{Findings (A3).}
+\begin{itemize}[nosep]
+\item \textbf{Cube corner noise and size.} Joint BA error grows linearly with corner noise (0.02, 0.05, 0.10, 0.20\,mm for 0.1--1\,px) and falls with cube size. \textbf{Two-step Umeyama collapses} at 1\,px noise or with a 50\,mm cube (40--43\,mm mean error): single-face PnP poses then flip between the two planar solutions so often that robust rejection fails. Joint BA never forms per-frame poses, so it does not suffer from the ambiguity.
+\item \textbf{Cube print size is the dominant systematic error.} A size error $\delta$ produces a scale error of exactly $\delta$ for both methods (0.25\% $\to$ 0.5\,mm, 1\% $\to$ 2.0\,mm), because it scales the whole tracked trajectory about the CCTV centre, which is a pure similarity (theory notes, Part V). The cube must be measured to about 0.1\,mm.
+\item \textbf{Hand--eye offset}: 1\,mm $\to$ 0.13\,mm, 3\,mm $\to$ 0.41\,mm. Tolerable, given a rigid 3-D-printed mount.
+\item \textbf{Synchronisation}: a 10\,ms offset is negligible. At 66\,ms (two frames at 30\,fps), joint BA degrades to 0.35\,mm while Umeyama stays at 0.27\,mm. The lag is tangential to the orbit, which leaves the Umeyama scale unchanged to first order, but the joint BA trusts every cube pixel and absorbs the systematic lag. A real system should timestamp both streams to within about 10\,ms.
+\end{itemize}
+
 
 \subsection{Object size, phone noise and calibration, scale bar (A4--A6)}
 \begin{table}[H]\centering\small
-\input{tables/A4_size.tex}
+\resizebox{\linewidth}{!}{%% --- inlined from tables/A4_size.tex
+\begin{tabular}{@{}lrrrrrrrr@{}}\toprule
+dims & CCTV only (1 cam + plane) & Two CCTVs (stereo) & Phone SfM, oracle scale & Phone SfM + IMU scale (1\%) & Phone SfM + printed marker & CCTV cube + Umeyama & joint BA (CCTV cube) & CCTV object corners\\\midrule
+(0.1, 0.06, 0.04) & 1.16 / 4.2 & 0.81 / 2.6 & 0.02 / 0.1 & 0.56 / 1.7 & 0.02 / 0.1 & 0.06 / 0.2 & 0.03 / 0.1 & 0.75 / 2.8\\
+(0.3, 0.2, 0.15) & 1.16 / 4.3 & 0.81 / 2.7 & 0.01 / 0.0 & 1.64 / 4.8 & 0.02 / 0.1 & 0.16 / 0.6 & 0.06 / 0.2 & 0.89 / 2.7\\
+(0.6, 0.4, 0.45) & 1.16 / 4.6 & 0.83 / 2.8 & 0.01 / 0.0 & 3.83 / 11.1 & 0.09 / 0.2 & 0.38 / 1.0 & 0.10 / 0.3 & 1.30 / 3.7\\
+\bottomrule\end{tabular}
+}
 \caption{MAE / p95-worst (mm) by object size: small 100$\times$60$\times$40, medium 300$\times$200$\times$150, large 600$\times$400$\times$450\,mm.}
 \label{tab:A4}
 \end{table}
@@ -249,7 +316,48 @@ Exact projections with Gaussian pixel noise; no images. Default: 300$\times$200$
 \caption{Phone feature noise (left) and phone focal-length error with fixed intrinsics (right).}
 \label{fig:A5}
 \end{figure}
-\input{textA4.tex}
+%% --- inlined from textA4.tex
+\textbf{Findings (A4--A6).}
+\begin{itemize}[nosep]
+\item \textbf{Absolute versus relative error.} CCTV-only error is \emph{absolute}: 1.16\,mm whatever the box size, set by the pixel footprint. Every scale-based method has \emph{relative} error that grows with size: IMU 0.56 $\to$ 3.83\,mm, Umeyama 0.06 $\to$ 0.38\,mm, joint BA 0.03 $\to$ 0.10\,mm from the small to the large box. For objects of a metre or more, scale accuracy, not pixel size, will decide.
+\item \textbf{Phone feature noise hardly matters} (0.3--2\,px): with thousands of points, shape noise averages out.
+\item \textbf{The phone's focal length matters for every trajectory-based scale.} With fixed intrinsics wrong by 0.5\% (1\%, 2\%), oracle, Umeyama and joint BA all err by about 1.0 (2.0, 4.1)\,mm. With a wrong focal length, the reconstructed object is too small or too large \emph{relative to the camera trajectory}, so any scale taken from the trajectory (CCTV tracking, IMU, even the true trajectory) inherits a $\delta L$ error. A \textbf{printed marker next to the object} is distorted together with the object and cancels most of it (0.18, 0.42, 0.89\,mm). \emph{Design rule:} self-calibrate the phone focal length in the BA (COLMAP does this, Level-B ablation B7), or calibrate it to about 0.1\%.
+\item \textbf{Printed scale bar}: a side of 40--150\,mm is enough (0.01--0.04\,mm), but a print-size error $\delta$ again gives exactly $\delta L$ (0.25\% $\to$ 0.54\,mm), the same law as the cube.
+\end{itemize}
+
+
+\subsection{Checking the scale theory, and where to mount the CCTV (A7)}
+\begin{table}[H]\centering\small
+%% --- inlined from tables/A7_theory.tex
+\begin{tabular}{@{}rrrrr@{}}\toprule
+cube $\sigma$ (px) & frames kept & RMS $\varepsilon$ observed & RMS $\varepsilon$ predicted & ratio\\\midrule
+0.25 & 40/40 trials & 0.123\% & 0.100\% & 1.23\\
+0.5 & 40/40 trials & 0.260\% & 0.216\% & 1.21\\
+1.0 & 29/40 trials & 0.838\% & 8.544\% & 0.10\\
+2.0 & 17/40 trials & 1.401\% & 9.399\% & 0.15\\
+\bottomrule\end{tabular}
+
+\caption{Observed against predicted RMS relative scale error of two-step (Umeyama) fusion, 40 trials per row. Trials with a gross failure ($|\varepsilon|>5\%$) are excluded from both columns.}
+\label{tab:A7}
+\end{table}
+\begin{table}[H]\centering\small
+%% --- inlined from tables/A7_mount.tex
+\begin{tabular}{@{}lrrr@{}}\toprule
+CCTV mount & CCTV only & Umeyama & joint BA\\\midrule
+corner, 1.0\,m high & 4.52 & 0.214 & 0.065\\
+corner, 1.8\,m & 1.35 & 0.205 & 0.052\\
+corner, 2.6\,m (default) & 1.16 & 0.195 & 0.060\\
+ceiling, looking down & 0.95 & 0.066 & 0.031\\
+\bottomrule\end{tabular}
+
+\caption{Mean absolute dimension error (mm) for four CCTV mounting positions, 30 trials each.}
+\label{tab:A7m}
+\end{table}
+%% --- inlined from textA7.tex
+\textbf{Findings (A7).} For corner noise up to 0.5\,px, the closed-form prediction $\sigma_s/s\approx\sigma_{\text{rad}}/(r_{\text{rms}}\sqrt N)$, computed per trial from that trial's actual tracking errors, matches the observed RMS scale error to within about 20\% (ratio 1.21--1.23). The small excess comes from the rotation and translation that Umeyama also has to estimate. At 1--2\,px, flipped single-face poses make the errors heavy-tailed, and the Gaussian formula no longer applies; that is the same regime where two-step fusion collapsed in A3.
+
+\textbf{Mounting.} The design rule ``move across the CCTV's line of sight'' predicts that a camera looking down on the horizontal orbit is best, because the whole orbit is then lateral to its rays. A ceiling mount cuts the Umeyama error about 3 times (0.21 $\to$ 0.066\,mm) and halves the joint-BA error. A low corner mount (1\,m) ruins CCTV-only measurement (4.5\,mm, grazing view of the table plane) but barely affects fusion.
+
 
 %=====================================================================
 \section{The ArUco corner bias}
@@ -262,11 +370,32 @@ In the first end-to-end test, every CCTV frame placed the phone 13--40\,mm \emph
 \label{fig:corner}
 \end{figure}
 \begin{table}[H]\centering\small
-\input{tables/C1.tex}
+%% --- inlined from tables/C1.tex
+\begin{tabular}{@{}rrrrrr@{}}\toprule
+side (px) & blur (px) & none & subpix & contour & apriltag\\\midrule
+24 & 0.4 & -0.50 & -0.25 & -0.62 & +0.00\\
+24 & 0.7 & -0.57 & -0.38 & -0.65 & -0.03\\
+24 & 1.0 & -0.68 & -0.50 & -0.61 & -0.04\\
+38 & 1.0 & -0.53 & -0.36 & -0.59 & -0.04\\
+39 & 0.4 & -0.53 & -0.20 & -0.67 & -0.02\\
+39 & 0.7 & -0.50 & -0.26 & -0.66 & -0.02\\
+58 & 0.4 & -0.53 & -0.15 & -0.65 & +0.01\\
+58 & 0.7 & -0.52 & -0.22 & -0.70 & -0.01\\
+58 & 1.0 & -0.52 & -0.30 & -0.66 & -0.02\\
+97 & 0.4 & -0.57 & -0.11 & -0.65 & -0.00\\
+97 & 0.7 & -0.52 & -0.16 & -0.68 & -0.00\\
+97 & 1.0 & -0.52 & -0.22 & -0.70 & -0.01\\
+154 & 0.4 & -0.53 & -0.12 & -0.69 & +0.00\\
+155 & 0.7 & -0.52 & -0.16 & -0.72 & -0.00\\
+155 & 1.0 & -0.49 & -0.22 & -0.71 & -0.00\\
+\bottomrule\end{tabular}
+
 \caption{Mean radial corner bias (px; negative = inward) by marker size and blur.}
 \label{tab:C1}
 \end{table}
-\input{textC1.tex}
+%% --- inlined from textC1.tex
+\textbf{Findings (corner bias).} With \texttt{cornerSubPix} (SUBPIX) the corners sit 0.11--0.50\,px \emph{inside} the true square: more for small markers and stronger blur. With no refinement or with CONTOUR the bias is 0.5--0.7\,px. Only the AprilTag-style edge-line refinement is unbiased ($|b|\le0.04$\,px in every condition). For a 40\,px marker at blur 0.7\,px, $b=0.26$\,px implies a 0.9\% depth over-estimate (1.3\% at blur 1.0). That is the order of the 1\% scale error first seen end to end, and it matches the systematic ArUco depth over-estimation reported by FMAC~\cite{fmac2025}. \textbf{Use edge-based corner refinement (AprilTag-style) for every marker that carries metric scale.} Level-B ablation B2 measures the end-to-end effect.
+
 
 %=====================================================================
 \section{Level B: end to end on rendered images}
@@ -274,7 +403,16 @@ In the first end-to-end test, every CCTV frame placed the phone 13--40\,mm \emph
 Each run renders a room with a target box (small about 120$\times$80$\times$60, medium about 300$\times$200$\times$150, large about 500$\times$350$\times$300\,mm, each dimension randomised $\pm$10\%, random yaw), a distractor box, 50 phone frames (1920$\times$1440) and 50 synchronised 4K CCTV frames. The pipeline is the real one: COLMAP SIFT SfM, ArUco detection (AprilTag-style refinement unless stated), PnP, Umeyama, joint BA, support plane, segmentation and cuboid fit.
 
 \begin{table}[H]\centering\small
-\input{tables/B1_main.tex}
+%% --- inlined from tables/B1_main.tex
+\begin{tabular}{@{}lrrrr@{}}\toprule
+Method & small & medium & large & $\le$1\,mm (all)\\\midrule
+Phone SfM, oracle scale & 0.24 (0.7) & 0.27 (0.7) & 0.17 (0.5) & 100\%\\
+Phone SfM + IMU scale (1\%) & 0.88 (2.4) & 2.11 (6.3) & 3.68 (10.2) & 33\%\\
+Phone SfM + printed marker & 0.21 (0.8) & 0.37 (1.2) & 0.15 (0.5) & 94\%\\
+Fusion: CCTV cube + Umeyama & 0.28 (0.8) & 0.34 (0.7) & 0.31 (0.8) & 100\%\\
+Fusion: joint BA (CCTV cube) & 0.25 (0.7) & 0.33 (0.8) & 0.19 (0.5) & 100\%\\
+\bottomrule\end{tabular}
+
 \caption{Level B main results: cuboid-fit MAE in mm (worst single-dimension error in parentheses), 6 scenes per size.}
 \label{tab:B1}
 \end{table}
@@ -284,24 +422,116 @@ Each run renders a room with a target box (small about 120$\times$80$\times$60, 
 \label{fig:B1}
 \end{figure}
 \begin{table}[H]\centering\small
-\input{tables/B1_estimators.tex}
+\resizebox{\linewidth}{!}{%% --- inlined from tables/B1_estimators.tex
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+Method & extent & trimmed & cuboid, global plane & cuboid, local plane & auto primitive\\\midrule
+Phone SfM, oracle scale & 31.56 & 8.99 & 0.29 & 0.23 & 0.23\\
+Phone SfM + IMU scale (1\%) & 32.28 & 9.64 & 2.30 & 2.22 & 2.22\\
+Phone SfM + printed marker & 31.42 & 8.96 & 0.32 & 0.25 & 0.25\\
+Fusion: CCTV cube + Umeyama & 31.69 & 9.11 & 0.36 & 0.31 & 0.31\\
+Fusion: joint BA (CCTV cube) & 30.46 & 9.05 & 0.31 & 0.26 & 0.26\\
+\bottomrule\end{tabular}
+}
 \caption{Dimension estimator comparison on the same Level-B point clouds (MAE, mm).}
 \label{tab:Best}
 \end{table}
-\input{textB1.tex}
+%% --- inlined from textB1.tex
+\textbf{Findings (Level B).}
+\begin{itemize}[nosep]
+\item \textbf{Fusion reaches millimetre accuracy end to end.} With joint BA, all 18 box scenes have every dimension within 1\,mm. The worst single error is 0.81\,mm, and MAE is 0.25, 0.33 and 0.19\,mm for small, medium and large boxes. Two-step Umeyama fusion is close (0.28--0.34\,mm, also 100\% within 1\,mm). The median CCTV scale error is 0.05\% (maximum 0.23\%).
+\item \textbf{Fusion matches the oracle-scale floor.} Oracle scale gives 0.17--0.27\,mm, so the remaining error is in the phone reconstruction and the cuboid fit, not in the scale. A small positive length bias of about 0.2\,mm and a negative height bias of about 0.3\,mm remain; they come from SIFT points near silhouettes and from the support plane.
+\item \textbf{A printed marker} beside the object is as good on average (0.15--0.37\,mm) but less reliable (94\%; its scale comes from four corners in about 30 views, median scale error 0.04\%, maximum 0.34\%). \textbf{IMU-like scale} (1\%) gives 0.9--3.7\,mm, growing with size: only 33\% of scenes are within 1\,mm.
+\item \textbf{The estimator matters as much as the scale.} On the same point clouds, extreme-point extent errs by about 31\,mm and trimmed extent by about 9\,mm, against 0.26\,mm for the cuboid fit. The local support plane improves the cuboid fit from 0.31 to 0.26\,mm by removing two height outliers of 2.0--2.6\,mm. Automatic box/cylinder selection chose ``box'' in 100\% of box scenes.
+\item \textbf{Cylinders} (Table~\ref{tab:cyl}): 0.20--0.26\,mm with joint BA, worst error 0.90\,mm, ``cylinder'' selected in 100\% of runs.
+\item \textbf{Runtime} (median per scene, 50 frames): about 45\,s for COLMAP with 8 threads and 15\,s for the joint BA in Python, on CPU.
+\end{itemize}
+\begin{table}[H]\centering\small
+%% --- inlined from tables/B11_cylinder.tex
+\begin{tabular}{@{}lrrrr@{}}\toprule
+Method & small & medium & large & model = cylinder\\\midrule
+Phone SfM, oracle scale & 0.35 & 0.18 & 0.26 & 100\%\\
+Phone SfM + IMU scale (1\%) & 0.65 & 1.34 & 2.68 & 100\%\\
+Phone SfM + printed marker & 0.27 & 0.19 & 0.32 & 100\%\\
+Fusion: CCTV cube + Umeyama & 0.29 & 0.18 & 0.27 & 100\%\\
+Fusion: joint BA (CCTV cube) & 0.26 & 0.20 & 0.24 & 100\%\\
+\bottomrule\end{tabular}
+
+\caption{Level B, vertical cylinders (diameter $\times$ height about 70$\times$100, 160$\times$220 and 300$\times$400\,mm, $\pm$10\%), 4 scenes per size. MAE in mm of the automatically selected primitive; last column: share of runs where model selection chose the cylinder.}
+\label{tab:cyl}
+\end{table}
+
 
 \subsection{Ablations}
 \begin{table}[H]\centering\small
-\input{tables/B_ablation.tex}
+%% --- inlined from tables/B_ablation.tex
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+Condition & measured & oracle & marker & Umeyama & joint BA\\\midrule
+Default (medium boxes) & 6/6 & 0.27 & 0.37 & 0.34 & 0.33\\
+cornerSubPix refinement (CCTV) & 6/6 & 0.27 & 0.66 & 2.65 & 1.57\\
+Partial orbit 200--250$^\circ$ & 4/4 & 6.32 & 6.26 & 6.41 & 6.55\\
+Partial orbit, no free-space term & 4/4 & 7.00 & 6.94 & 7.10 & 7.11\\
+Low-texture object & 2/4 & 141.09 & 128.46 & 130.24 & 127.18\\
+Motion blur 2--6 px & 4/4 & 0.32 & 0.38 & 0.41 & 0.38\\
+Webcam 1280$\times$720, noisier & 4/4 & 0.56 & 0.37 & 0.69 & 0.63\\
+COLMAP self-calibration & 6/6 & 0.24 & 0.42 & 0.25 & 0.23\\
+Phone focal error 1\% (fixed) & 6/6 & 1.99 & 0.45 & 1.88 & 1.88\\
+CCTV focal error 1\% & 6/6 & 0.27 & 0.37 & 0.85 & 0.31\\
+CCTV 1080p & 4/4 & 0.21 & 0.31 & 0.75 & 0.68\\
+20 frames & 4/4 & 0.15 & 0.25 & 0.25 & 0.17\\
+\bottomrule\end{tabular}
+
 \caption{Level-B ablations on medium boxes: cuboid-fit MAE (mm). ``runs'' counts successful runs over attempted runs.}
 \label{tab:Babl}
 \end{table}
-\input{textB2.tex}
+%% --- inlined from textB2.tex
+\textbf{Findings (ablations).}
+\begin{itemize}[nosep]
+\item \textbf{Corner refinement is decisive end to end.} With \texttt{cornerSubPix} on the CCTV markers, the median scale error rises from 0.05\% to 1.2\%, and fusion error from about 0.33 to 2.65\,mm (Umeyama) and 1.57\,mm (joint BA). The oracle column is unchanged, which confirms the error enters through scale alone.
+\item \textbf{The phone's intrinsics must be self-calibrated or accurate.} COLMAP self-calibration is as good as perfect calibration (0.23\,mm). A fixed focal length that is 1\% wrong gives 1.9--2.0\,mm for every trajectory-scaled method but only 0.45\,mm with the printed marker, as Level A predicted.
+\item \textbf{A CCTV focal error of 1\%} hurts Umeyama (0.85\,mm) but hardly the joint BA (0.31\,mm), as in Level A.
+\item \textbf{Robust to capture quality}: motion blur of 2--6\,px (0.38\,mm), 20 instead of 50 frames (0.17\,mm), and a noisier 1280$\times$720 webcam (0.63\,mm) all stay sub-millimetre. \textbf{A 1080p CCTV} roughly doubles the fusion error (0.68\,mm), because the cube is then about 20\,px wide.
+\item \textbf{Failure modes.} A $200$--$250^\circ$ orbit gives 6.3--6.6\,mm whatever the scale source; the free-space term only reduces it from 7.1. A \textbf{low-texture object} defeats SIFT. Two of four scenes gave no measurement, and two segmented the neighbouring textured box instead, a silent wrong-object failure. Both need detection and guidance (coverage check, a texture/feature count on the target) and, for plain objects, a silhouette-based method (Section~\ref{sec:next}).
+\end{itemize}
+
 
 %=====================================================================
 \section{Discussion}
 \label{sec:disc}
-\input{discussion.tex}
+%% --- inlined from discussion.tex
+\subsection{Answer to the research questions}
+\textbf{RQ1 (how to fuse).} Track a rigid marker cube on the phone with the calibrated CCTV, and put the CCTV's raw cube-corner pixels into the phone's bundle adjustment through the hand--eye transform. Every unknown then lives in the CCTV's metric frame; the scale comes mostly from lateral (well-measured) directions; there are no per-frame pose ambiguities; and the result is robust to CCTV focal and rotation errors. Scale accuracy of 0.05\% (median) end to end is well inside the 0.3\% target.
+
+\textbf{RQ2 (what limits accuracy).} In order of importance:
+\begin{enumerate}[nosep]
+\item \textbf{coverage}: unseen faces cannot be measured;
+\item \textbf{texture}: no features means no surface;
+\item \textbf{marker corner bias}: about 1\% scale, solved with edge refinement;
+\item \textbf{physical size of the tracked target}: exact $\delta L$;
+\item \textbf{phone focal length}: $\delta L$ unless self-calibrated;
+\item \textbf{the estimator}: extreme points are useless at this level.
+\end{enumerate}
+Pixel noise, motion blur, frame count and CCTV extrinsics are minor.
+
+\textbf{RQ3 (comparison).} A single CCTV is limited to about 1\,mm mean and 4\,mm worst case even in the ideal model, because its error is absolute and pixel-bound. Two CCTVs help little. Phone VIO scale is 1--3\% (3--10\,mm on large objects). A printed scale bar next to the object is as accurate as CCTV fusion when it is visible and accurately printed. Its weaknesses are that it must be placed beside every object, and it only gives size, not room coordinates.
+
+\subsection{So what does the CCTV add over a printed scale bar?}
+Being honest about this matters for the thesis claim. Both ultimately rely on a physical artefact of known size (the cube or the bar), and both reach about 0.3\,mm. The CCTV route adds:
+\begin{enumerate}[nosep]
+\item nothing to place next to each object, so any object anywhere in its view can be measured;
+\item room-frame coordinates of every object (the ``global coordinates'' of the original idea), plus object localisation and selection (the ROI);
+\item robustness to the phone's VIO failures and drift;
+\item an always-on reference that can track the phone continuously across the room;
+\item a natural route to online guidance (the CCTV can see where the user has not yet walked).
+\end{enumerate}
+The scale bar remains the simplest baseline and must appear in every comparison.
+
+\subsection{Recommended set-up (to test on real hardware)}
+\begin{itemize}[nosep]
+\item A 4K CCTV, preferably high or ceiling-mounted so the phone's orbit is across its line of sight; intrinsics from a checkerboard; extrinsics from surveyed floor markers.
+\item A rigid 100--150\,mm cube with AprilTag/ArUco faces on a phone clamp, its printed size measured to about 0.1\,mm; edge-based corner refinement; streams time-stamped to within about 10\,ms.
+\item A $\ge300^\circ$ orbit at 0.3--1.2\,m with at least 20 frames; COLMAP with phone focal self-calibration; joint BA; robust primitive fit with a local support plane; per-face coverage check before reporting.
+\end{itemize}
+
 
 %=====================================================================
 \section{Threats to validity}

@@ -61,7 +61,7 @@ These notes teach, from the basics, every idea the multi-camera measurement proj
 \toprule
 Version & Date & Changes\\
 \midrule
-0.1 & 4 Nov 2026 & First version, matching report v0.1. Rotations and error propagation; pinhole camera, distortion and pixel conventions; single-view ambiguity; PnP precision; stereo and multi-camera networks; SfM, gauge freedom, bundle adjustment, Schur complement, robust losses; scale recovery (Umeyama, scale variance, joint BA); systematic-error propagation; fiducial corner bias; support planes, segmentation, cuboid fitting, extreme-value bias, free space; the renderer; Monte-Carlo statistics. Part X records the opening question.\\
+0.1 & 4 Nov 2026 & First version, matching report v0.1. Rotations and error propagation; pinhole camera, distortion and pixel conventions; single-view ambiguity; PnP precision; stereo and multi-camera networks; SfM, gauge freedom, bundle adjustment, Schur complement, robust losses; scale recovery (Umeyama, scale variance, joint BA); systematic-error propagation; fiducial corner bias; support planes, segmentation, cuboid fitting, extreme-value bias, free space; the renderer; Monte-Carlo statistics. Phone focal-length and absolute/relative error, cylinder and model selection, local robust support plane, and the numerical check of the scale formula were added after the experiments. Part X records the opening question.\\
 \bottomrule
 \end{tabularx}
 
@@ -355,6 +355,12 @@ The CCTV's error is a thin needle along its line of sight (Section~\ref{sec:pnp}
 $N=50$ frames, $r_{\text{rms}}=0.6$\,m, effective $\sigma_{\text{rad}}=10$\,mm (a mix of needle directions): $\sigma_s/s\approx10/(600\sqrt{50})=0.24\%$, which is 0.7\,mm on a 300\,mm box. Purely lateral motion would give about 0.02\%.
 \end{example}
 
+\begin{inproject}
+\textbf{Checked numerically (report, A7).} For cube-corner noise of 0.25 and 0.5\,px, Equation~\eqref{eq:scalevar}, evaluated per trial from that trial's actual tracking errors, predicts the observed RMS scale error to within about 20\% (observed/predicted = 1.21--1.23). The excess comes from estimating $R$ and $\bm T$ as well. At 1--2\,px, flipped planar poses make the errors heavy-tailed and the Gaussian formula no longer applies.
+
+\textbf{Mounting.} A CCTV on the ceiling looking down sees the horizontal orbit entirely across its rays. In Level A it cut the two-step scale error about 3 times compared with a corner mount (0.21 $\to$ 0.066\,mm).
+\end{inproject}
+
 \section{One-step fusion: joint bundle adjustment}
 \label{sec:jointba}
 Two-step fusion throws information away: it collapses each CCTV frame into a point estimate and then weights all directions equally. The joint BA instead adds the CCTV's raw pixel observations of the cube corners to the phone's bundle adjustment. The cube corner $\bm Y_k$ (known, in the cube frame) sits at $\bm Y_k^{c}=R_{cc}\bm Y_k+\bm t_{cc}$ in the phone-camera frame (the hand--eye transform), and therefore at
@@ -375,10 +381,35 @@ The joint BA lets each pixel speak with its true weight in its true direction. E
 \label{sec:syst}
 \subsection{CCTV focal length}
 If the CCTV's believed focal length is $f(1+\delta)$, PnP returns depths $Z(1+\delta)$, because depth comes from apparent size, which scales with $f$. Lateral angles barely change. The tracked trajectory is stretched by $(1+\delta)$ along the CCTV rays, so the scale error is about $\delta\cdot w_{\text{ray}}$, where $w_{\text{ray}}$ is the fraction of trajectory variance along the rays. The joint BA, by contrast, can explain the cube's pixels with lateral information and is much less affected.
-\subsection{Cube print size and hand--eye offset}
-A cube printed $\delta$ too large gives the same along-ray stretch as a focal error. An error in the hand--eye offset $\bm t_{cc}$ adds a fixed offset in the phone frame; because the phone rotates as it orbits, the offset averages towards zero in the scale but adds a little noise.
+\subsection{Cube print size: a pure similarity}
+Now suppose the cube is printed $\delta$ too large, but we believe the nominal size. PnP explains the larger apparent marker by placing it closer, so it returns depths scaled by $(1+\delta)$ for the believed geometry. The lateral position is $X=Z(u-c_x)/f$, so it scales by $(1+\delta)$ too, because now it is $Z$, not $f$, that changes. The \emph{whole} tracked trajectory is therefore scaled uniformly about the CCTV centre. That is an exact similarity transform, invisible to any alignment or bundle adjustment:
+\begin{equation}
+\varepsilon=\delta\qquad\text{(exactly, for every fusion method)}.
+\end{equation}
+\begin{inproject}
+Level A confirms this: a 0.25\% print error gives 0.5\,mm and 1\% gives 2.0\,mm mean error for both Umeyama and joint BA. The CCTV route is only as accurate as the \emph{physical size of the tracked target}, exactly like a scale bar. Measure the printed cube with calipers. To reach 0.1\% on a 100\,mm cube it must be known to 0.1\,mm.
+\end{inproject}
+\begin{pitfall}
+Focal-length error and target-size error look alike (both shift PnP depth), but they behave differently. Focal error stretches only the depth, which is anisotropic and partly correctable by joint BA. Size error scales everything, which is isotropic and not correctable.
+\end{pitfall}
+\subsection{Hand--eye offset}
+An error in the cube-to-lens offset $\bm t_{cc}$ adds a fixed vector in the phone frame. Because the phone rotates as it orbits, this vector points in different world directions in different frames, so it partly averages out of the scale. Level A: 1\,mm offset error $\to$ 0.13\,mm, 3\,mm $\to$ 0.4\,mm.
 \subsection{Time synchronisation}
 If the CCTV frame is $\Delta t$ older than the phone frame and the phone moves at speed $v$, the tracked position lags by $v\Delta t$ along the \emph{tangent} of the path. On an orbit the tangent is perpendicular to the radius from the centroid, so by Equation~\eqref{eq:scalevar} it does not change the scale to first order. It shows up mostly as a small rotation of the alignment.
+
+\subsection{The phone's own focal length}
+\label{sec:phonef}
+Suppose the phone's focal length used in SfM is $f(1+\delta)$ but the true one is $f$. Every angle the phone measures is shrunk by about $(1+\delta)^{-1}$. During an orbit at radius $\rho$ around an object of size $L$, the object subtends an angle of about $L/\rho$. To reproduce the observed pixels with a wrong focal length, the reconstruction must make $L/\rho$ wrong by $\approx\delta$. So the object is too small \emph{relative to the camera trajectory}. Any scale fixed by the trajectory (CCTV tracking, IMU, even the true trajectory) then gives
+\begin{equation}
+\delta L\approx-\delta\,L .
+\end{equation}
+A scale bar \emph{next to the object} is shrunk with the object, so the error cancels to first order.
+\begin{inproject}
+Level A: phone focal error 0.5/1/2\% $\to$ 1.0/2.0/4.1\,mm for oracle, Umeyama and joint BA alike, but only 0.18/0.42/0.89\,mm with the printed marker. Level B: a 1\% fixed focal error gives 1.9\,mm, while COLMAP self-calibration gives 0.23\,mm, as good as perfect calibration. \textbf{Always self-calibrate the phone's focal length in the BA.}
+\end{inproject}
+
+\subsection{Absolute versus relative error}
+Errors come in two kinds. \textbf{Absolute} errors (mm) do not depend on object size: the CCTV-only error is set by the pixel footprint and stays at about 1.2\,mm from a 10\,cm box to a 60\,cm box. \textbf{Relative} errors scale with size: any scale error $\varepsilon$ gives $\varepsilon L$, so IMU scale goes from 0.6\,mm to 3.8\,mm. A useful accuracy statement therefore has the form $\sigma_L=\sqrt{a^2+(bL)^2}$, with $a$ from shape and fitting and $b$ from scale.
 
 \section{Why ``the CCTV gives the object's global coordinates'' is weak}
 Adding the CCTV's pixels of the object's own corners to the BA also fixes the scale, but through the object's apparent size in the CCTV, which is only $L/\text{GSD}\approx150$\,px for a 300\,mm box. A 0.7\,px corner error then gives roughly $0.5\%$ per edge. Compare this with tens of observations of an engineered marker per frame, over 50 frames, for the cube. The object corners are also hard to detect exactly (texture, rounded edges, occlusion).
@@ -443,6 +474,21 @@ with $\bm q$ the point in box coordinates and $\bm h$ the half-sizes. Every poin
 \sigma_L=\sigma_p\sqrt{\frac1{n_1}+\frac1{n_2}} .
 \end{equation}
 With $\sigma_p=1$\,mm and 100 points per face, that is 0.14\,mm.
+\subsection{Other shapes: the capped cylinder and model selection}
+For a vertical cylinder of radius $r$ and height $H$ resting on the plane, write a point's horizontal distance from the axis as $\rho$ and its height as $z$. The signed distance is that of a 2-D rectangle in the $(\rho,z)$ half-plane:
+\begin{equation}
+\bm d=\big(\rho-r,\ |z-H/2|-H/2\big),\qquad \mathrm{sdf}=\|\max(\bm d,\bm 0)\|+\min(\max(d_1,d_2),0).
+\end{equation}
+Its dimensions are reported as $(2r,2r,H)$. To decide between a box and a cylinder, fit both and compare the \textbf{median absolute residual}: the right model explains the surface to the noise level, while the wrong one leaves millimetre-scale residuals all over. In Level B this picked the right shape in 100\% of runs. This is the idea behind efficient RANSAC primitive detection (Schnabel et al., 2007). Free-form objects need a mesh and a definition of ``length'' (for example, the gravity-aligned minimum-area bounding box, as parcel dimensioners use).
+
+\subsection{A local, robust support plane}
+Height is measured from the support plane, so a plane error goes straight into $H$. Two effects biased our first plane by 2--2.6\,mm:
+\begin{enumerate}[nosep]
+\item points at the bottoms of the side faces (within 3\,mm of the table) were counted as table points, pulling the plane up;
+\item sparse, one-sided table points let the fit tilt by about $0.5^\circ$, which is 2\,mm over 25\,cm.
+\end{enumerate}
+The fix fits the plane only to table points in an annulus 1.5--25\,cm from the fitted footprint, with Tukey weights $w=(1-(r/4.685s)^2)^2$ ($s$ a robust MAD scale, zero weight beyond the cut-off) and a $1^\circ$ tilt cap.
+
 \subsection{Observability and free space}
 A dimension is measured only if \emph{both} opposite faces are seen. If one face is never observed, nothing stops the box from growing in that direction. Our first rendered test, with a $200$--$300^\circ$ orbit, had one face with a single point, and the length came out 6\,mm long. Two remedies:
 \begin{enumerate}[nosep]

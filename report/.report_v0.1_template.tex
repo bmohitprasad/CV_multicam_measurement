@@ -1,0 +1,387 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs,tabularx,longtable,array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\graphicspath{{figures/}}
+\newcommand{\reportversion}{0.1}
+\newcommand{\reportdate}{4 November 2026}
+\newcommand{\mm}{\,mm}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+
+\title{\textbf{Millimetre-Level Object Dimensioning by Fusing a Fixed Room Camera with a Hand-Held Camera}\\[0.6em]
+\large Research progress report: literature review, critique of the idea, theory, simulator, implementation and first results}
+\author{B. Mohit Prasad\\ \small PhD Scholar, Computer Science and Engineering, NIT Rourkela}
+\date{Version \reportversion\ \textperiodcentered\ \reportdate}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\begin{center}
+\fbox{\begin{minipage}{0.9\linewidth}
+\textbf{Status of this version.} First version of a living document. The literature review is a scoping review. All results come from \textbf{simulation}: Level A (exact projections plus noise) and Level B (rendered images through the real SIFT/COLMAP/ArUco pipeline). \textbf{No real camera has been used yet.} Learned feed-forward baselines (MapAnything, VGGT) are not yet run (Section~\ref{sec:next}).
+\end{minipage}}
+\end{center}
+
+\section*{Version history}
+\begin{tabularx}{\linewidth}{@{}llY@{}}
+\toprule
+Version & Date & Changes\\
+\midrule
+0.1 & 4 Nov 2026 & First version: problem analysis and critique of the original intuition, scoping literature review (two and more cameras, hybrid fixed/mobile systems, scale recovery, fiducials, learned 3-D), error theory, exact planar renderer, LM/Schur joint bundle adjustment, measurement pipeline, Level-A Monte-Carlo sweeps, ArUco corner-bias study, Level-B end-to-end experiments and ablations.\\
+\bottomrule
+\end{tabularx}
+
+\vspace{0.5em}
+\textit{To issue a new version:} copy this file with a new number, update the version and date macros, add a row above, and add an entry to Section~\ref{sec:log}. The companion theory notes follow the same minor number.
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Summary}
+\label{sec:summary}
+\input{summary.tex}
+
+%=====================================================================
+\section{The problem and the original intuition}
+\label{sec:problem}
+\subsection{Setting as proposed}
+\begin{quote}\small
+Inside a room, a camera will be placed in the corner which can have a full room view (e.g.\ CCTV). Another camera is a webcam which will be in a person's hand (e.g.\ Android camera/web cam). Our goal is to detect and measure the dimensions of any object available in the room precisely in mm level accuracy. Our intuition is that the CCTV camera will give the global coordinates of the object and the Android camera, which may not be precise, will be hovered around the object. So by getting data from these two cameras we should get mm level dimension accuracy (length, breadth, depth).
+\end{quote}
+
+\subsection{What the geometry says}
+One number decides the answer: the ground sample distance $Z/f$, the size of one pixel on the object.
+
+\begin{center}\small
+\begin{tabular}{lcccc}
+\toprule
+Camera & resolution, HFOV & $f$ (px) & distance $Z$ & one pixel on object\\
+\midrule
+CCTV in a corner & 3840$\times$2160, $95^\circ$ & 1759 & 3.6\,m & 2.0\,mm\\
+CCTV in a corner & 1920$\times$1080, $95^\circ$ & 880 & 3.6\,m & 4.1\,mm\\
+Hand-held phone & 1920$\times$1440, $66^\circ$ & 1478 & 0.7\,m & 0.47\,mm\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Three consequences follow (derivations in the theory notes, Parts II--V):
+\begin{enumerate}[nosep]
+\item \textbf{The CCTV cannot be the precise sensor.} Its pixel is 2--4\,mm on the object, and a single view has no depth. Alone, with the object known to rest on a calibrated plane, it measures a box to about 1--4\,mm mean error (Section~\ref{sec:A1}).
+\item \textbf{The phone gives precise shape but no scale.} Structure from motion is defined only up to a similarity (7 degrees of freedom). A relative scale error $\varepsilon$ becomes an error $\varepsilon L$ on every dimension: 3\,mm on a 300\,mm box at $\varepsilon=1\%$, which is typical of phone visual-inertial scale.
+\item \textbf{So the roles reverse.} The phone supplies the \emph{shape}, and the CCTV, calibrated in a metric room frame, supplies the \emph{scale and the global frame}. The intuition is right that the two cameras are complementary, but wrong about which one provides which part.
+\end{enumerate}
+
+\subsection{Refined research question}
+\begin{quote}
+\textbf{RQ1.} How should a fixed, calibrated room camera be fused with a moving hand-held camera so that the metric scale of the hand-held reconstruction is known to better than about 0.3\%?\\
+\textbf{RQ2.} Once scale is solved, which errors limit the dimension accuracy: CCTV calibration, marker detection, phone calibration, coverage, texture, or the dimension estimator?\\
+\textbf{RQ3.} How does this compare with the CCTV alone, two CCTVs, phone IMU scale and a printed scale bar?
+\end{quote}
+
+%=====================================================================
+\section{Literature review}
+\label{sec:lit}
+This is a scoping review. Full notes, with sources, are in \texttt{LITERATURE\_REVIEW\_AND\_PLAN.md}.
+
+\subsection{Two or more cameras for measurement}
+\textbf{Stereo.} Depth precision of a rectified pair is $\sigma_Z=Z^2\sigma_d/(fB)$~\cite{hz2004}. Industrial stereo inspection reports about 0.5\% relative accuracy at 0.35--1.3\,m~\cite{fraunhofer1990}, and errors grow with distance~\cite{stereoaccuracy2024}.
+\textbf{Photogrammetric networks.} Fraser's rule $\sigma\approx qS\sigma_{\text{img}}/\sqrt k$ and the use of scale bars and coded targets~\cite{luhmann2014}. A smartphone rock-engineering study found scale bars better than single markers or cubes~\cite{rockscale}.
+\textbf{Multi-camera self-calibration} with a laser pointer~\cite{svoboda2005}.
+\textbf{Motion capture} with many fixed cameras reaches 0.15\,mm static error (Vicon~\cite{merriaux2017}) and 0.24\,mm in a surgical volume (OptiTrack~\cite{optitrack2018}), using short range, many views and engineered targets.
+\textbf{Hybrid fixed + mobile cameras.} ``Look Both Ways''~\cite{mishra2022} registers about 40 ceiling cameras with a mobile robot carrying a camera and a backlit ArUco marker (bidirectional detection). This is structurally our design, but used for camera registration, not object measurement. Fusion of surveillance cameras with a user's phone has been studied for indoor localisation~\cite{survnav2021}.
+\textbf{Gap.} We found no prior work that uses a room CCTV to provide the metric scale of a hand-held reconstruction for millimetre object dimensioning.
+
+\subsection{Hand-held reconstruction and its scale}
+SfM~\cite{snavely2006,colmap2016} and global SfM (GLOMAP~\cite{glomap2024}) give shape up to a similarity. Scale can come from an IMU~\cite{nutzi2011,orbslam3}, known objects~\cite{cubeslam}, range sensors, or reference targets. Smartphone photogrammetry with coded targets reaches about 1--2\,mm on a head phantom~\cite{s22head}, and 26\,\textmu m at mesoscale with a known reference~\cite{mesoscopic2020}. Phone AR measurement apps are reported as accurate to fractions of an inch up to several per cent, with little rigorous evaluation. A static camera alone cannot make monocular scale observable~\cite{metricdyn2018}. Phones use rolling shutters, which bundle adjustment can model~\cite{rsba2012}.
+
+\subsection{Fiducial markers}
+ArUco~\cite{aruco2014} and AprilTag~\cite{apriltag2016} pose accuracy depends on distance and viewing angle~\cite{abbas2019}. A 2025 benchmark reports a \emph{systematic depth over-estimation} for ArUco~\cite{fmac2025}. We reproduce and explain this bias (Section~\ref{sec:corner}).
+
+\subsection{Learned feed-forward 3-D}
+DUSt3R~\cite{dust3r}, MASt3R~\cite{mast3r}, VGGT~\cite{vggt} (normalised scale), and MapAnything~\cite{mapanything}, which outputs metric geometry and accepts optional intrinsics and poses. Metric monocular depth (UniDepth, Metric3D, Depth Anything 3) is accurate to a few per cent, which is centimetres at room scale. These models are useful for initialisation and segmentation but are not, alone, a route to millimetres.
+
+\subsection{Commercial dimensioning}
+Legal-for-trade parcel dimensioners work in 5\,mm divisions at about 1.2\,m with RGB-D sensors~\cite{ricelake}. Single-view metrology~\cite{criminisi2000} and phone apps~\cite{dimensionapp} report about $\pm$5\,mm.
+
+%=====================================================================
+\section{Method}
+\label{sec:method}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=6mm and 9mm, every node/.style={font=\small},
+  box/.style={draw, rounded corners=2pt, align=center, inner sep=4pt, minimum height=9mm},
+  cc/.style={box, fill=blue!6}, ph/.style={box, fill=orange!8}, fu/.style={box, fill=violet!8}, me/.style={box, fill=green!7},
+  arr/.style={-{Latex[length=2mm]}, thick}]
+\node[cc] (cal) {CCTV calibration\\ intrinsics (lab) + floor markers\\ $\Rightarrow$ metric room frame};
+\node[cc, below=of cal] (trk) {CCTV frames: ArUco cube\\ on the phone (AprilTag-style\\ corner refinement)};
+\node[ph, right=18mm of cal] (img) {Phone orbit, 50 frames\\ ($\geq300^\circ$, 0.3--1.2\,m)};
+\node[ph, below=of img] (sfm) {COLMAP SfM\\ shape, \emph{no scale}};
+\node[fu, below=17mm of $(trk)!0.5!(sfm)$] (ba) {\textbf{Joint bundle adjustment}\\ phone reprojections + CCTV cube pixels\\ through the hand--eye transform};
+\node[me, below=of ba] (pc) {Metric point cloud in the room frame};
+\node[me, below=of pc] (seg) {Support plane $\rightarrow$ footprint segmentation at the CCTV ROI};
+\node[me, below=of seg] (fit) {Robust cuboid / cylinder fit + free space $\rightarrow$ $L, W, H$};
+\draw[arr] (cal) -- (trk);
+\draw[arr] (img) -- (sfm);
+\draw[arr] (trk) -- node[left, font=\footnotesize, xshift=-2mm]{scale + frame} (ba);
+\draw[arr] (sfm) -- node[right, font=\footnotesize, xshift=2mm]{shape} (ba);
+\draw[arr] (ba) -- (pc);
+\draw[arr] (pc) -- (seg);
+\draw[arr] (seg) -- (fit);
+\draw[arr, dashed] (cal.west) -- ++(-6mm,0) |- node[pos=0.25, left, font=\footnotesize, align=right]{object ROI\\ (which object,\\ roughly where)} (seg.west);
+\end{tikzpicture}
+\caption{The system. Blue: the fixed CCTV supplies the metric scale and the room frame. Orange: the phone supplies precise shape. Violet: fusion. Green: measurement. Unlike the original intuition, the CCTV is not the precise sensor; its role is scale, frame and object localisation.}
+\label{fig:system}
+\end{figure}
+
+\subsection{System design}
+\begin{enumerate}[nosep]
+\item \textbf{CCTV calibration.} Intrinsics come from a lab checkerboard calibration. Extrinsics come from six printed floor ArUco markers (200\,mm) whose world positions are surveyed once; this defines the metric room frame (PnP + LM refinement).
+\item \textbf{Tracking cube.} A 100\,mm cube with ArUco markers on five faces is mounted 11\,cm above the phone's lens. Its offset to the camera (hand--eye) is known by construction or calibrated once.
+\item \textbf{Capture.} The user orbits the object with the phone ($\ge300^\circ$, 0.3--1.2\,m depending on size), while the CCTV records synchronised frames.
+\item \textbf{Phone SfM.} COLMAP SIFT features, exhaustive matching, incremental SfM with the phone's calibrated intrinsics.
+\item \textbf{Scale and frame} (the variants compared):
+\begin{description}[nosep,leftmargin=1em]
+\item[fuse\_umeyama] per-frame cube PnP in the CCTV $\to$ phone camera centres in metres $\to$ robust Umeyama similarity to the SfM centres.
+\item[fuse\_jointba] one bundle adjustment over phone reprojections \emph{and} CCTV reprojections of the cube corners through the hand--eye transform; all unknowns in the CCTV world frame.
+\item[fuse\_objcorner] joint BA with CCTV pixels of the object's own corners (the literal ``CCTV gives global coordinates'' idea).
+\end{description}
+\item \textbf{Measurement.} Support plane (lowest wide horizontal layer); object segmentation by footprint closing at the CCTV-given ROI; dimensions by a robust cuboid fit with a free-space constraint (table points seen beside the object bound unseen faces).
+\end{enumerate}
+
+\subsection{Baselines}
+\texttt{cctv\_mono}: one CCTV, box fitted to its corner pixels with the bottom on the known table plane. \texttt{cctv\_stereo}: two CCTVs in opposite corners, no plane prior. \texttt{hand\_oracle}: phone SfM with perfect scale (shape-only floor). \texttt{hand\_imu}: phone SfM with a 1\%-noisy scale (VIO-like). \texttt{hand\_marker}: phone SfM scaled by a printed 80\,mm marker on the table.
+
+\subsection{Implementation}
+All code is in \texttt{src/} (Python; OpenCV 5, pycolmap 4.2, NumPy/SciPy) under local git.
+\begin{itemize}[nosep]
+\item \texttt{render.py}: exact renderer for planar textured scenes. Homography texture mapping, analytic inverse-depth z-buffer, $2\times$ supersampling, Brown--Conrady distortion by remap, and a sensor model (defocus or motion blur, vignetting, shot and read noise, JPEG). The static CCTV scene is cached so only the moving cube is re-rendered.
+\item \texttt{scene.py}: $5\times4\times2.8$\,m room, table, target box, distractor box, floor and table markers, tracking cube, hand-held orbits with hand shake.
+\item \texttt{ba2.py}: Levenberg--Marquardt bundle adjustment with analytic sparse Jacobians, Huber IRLS, and a Schur complement with a dense reduced camera system.
+\item \texttt{measure.py}: support plane, segmentation, extent/trimmed/cuboid estimators.
+\item \texttt{levelA.py}, \texttt{e2e.py}: the two simulation levels.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{renders.pdf}
+\caption{Level-B rendered inputs (scene \texttt{medium\_1}). Left: the 4K corner CCTV with the floor survey markers. Centre-left: crop showing the table, the target and the tracking cube on the phone. Right: two of the 50 hand-held frames, with the table marker used by \texttt{hand\_marker}.}
+\label{fig:renders}
+\end{figure}
+
+%=====================================================================
+\section{Level A: geometry Monte Carlo}
+\label{sec:A}
+Exact projections with Gaussian pixel noise; no images. Default: 300$\times$200$\times$150\,mm box on a table at 0.75\,m; CCTV 4K, $95^\circ$, at (0.15, 0.15, 2.6)\,m, about 3.6\,m from the box, corner noise 0.7\,px, cube noise 0.25\,px; phone 1920$\times$1440, $66^\circ$, 60 frames on a $300$--$360^\circ$ orbit at 0.55--0.85\,m, 0.5\,px feature noise. Errors are signed $\hat L-L$ in mm. ``p95 worst'' is the 95th percentile over trials of the worst of the three dimensions; ``$\le$1\,mm'' is the share of trials with all three within 1\,mm.
+
+\subsection{Baseline comparison (A0)}
+\begin{table}[H]\centering\small
+\input{tables/A0.tex}
+\caption{Level A baseline, 60 trials.}
+\label{tab:A0}
+\end{table}
+\begin{figure}[H]\centering
+\includegraphics[width=0.8\linewidth]{A0_baseline.pdf}
+\caption{Mean absolute dimension error per method (log scale). Dashed line: 1\,mm.}
+\label{fig:A0}
+\end{figure}
+\input{textA0.tex}
+
+\subsection{CCTV-only limits (A1)}
+\label{sec:A1}
+\begin{figure}[H]\centering
+\includegraphics[width=0.45\linewidth]{A1_cctv_res.pdf}\hfill
+\includegraphics[width=0.45\linewidth]{A1_cctv_sigma.pdf}
+\caption{CCTV-only and two-CCTV error against resolution (left) and corner noise (right). Dashed lines: the first-order theory ($\propto Z\sigma/f$). The theory line lies exactly on the one-CCTV curve.}
+\label{fig:A1}
+\end{figure}
+\begin{figure}[H]\centering
+\includegraphics[width=0.45\linewidth]{A1_cctv_ferr.pdf}\hfill
+\includegraphics[width=0.45\linewidth]{A1_cctv_roterr.pdf}
+\caption{Sensitivity to CCTV calibration: focal-length error (left) and rotation error (right).}
+\label{fig:A1cal}
+\end{figure}
+\input{textA1.tex}
+
+\subsection{Frames and coverage (A2)}
+\begin{figure}[H]\centering
+\includegraphics[width=0.45\linewidth]{A2_nframes.pdf}\hfill
+\includegraphics[width=0.45\linewidth]{A2_arc.pdf}
+\caption{Error against the number of hand-held frames (left; dashed: $1/\sqrt N$) and orbit coverage (right).}
+\label{fig:A2}
+\end{figure}
+\input{textA2.tex}
+
+\subsection{Tracking-cube error sources (A3)}
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{A3_tracking.pdf}
+\caption{Fusion error against cube corner noise, cube size, cube print-size error, hand--eye error and CCTV--phone time offset.}
+\label{fig:A3}
+\end{figure}
+\input{textA3.tex}
+
+\subsection{Object size, phone noise and calibration, scale bar (A4--A6)}
+\begin{table}[H]\centering\small
+\resizebox{\linewidth}{!}{\input{tables/A4_size.tex}}
+\caption{MAE / p95-worst (mm) by object size: small 100$\times$60$\times$40, medium 300$\times$200$\times$150, large 600$\times$400$\times$450\,mm.}
+\label{tab:A4}
+\end{table}
+\begin{figure}[H]\centering
+\includegraphics[width=0.45\linewidth]{A5_hand_sigma.pdf}\hfill
+\includegraphics[width=0.45\linewidth]{A5_hand_ferr.pdf}
+\caption{Phone feature noise (left) and phone focal-length error with fixed intrinsics (right).}
+\label{fig:A5}
+\end{figure}
+\input{textA4.tex}
+
+\subsection{Checking the scale theory, and where to mount the CCTV (A7)}
+\begin{table}[H]\centering\small
+\input{tables/A7_theory.tex}
+\caption{Observed against predicted RMS relative scale error of two-step (Umeyama) fusion, 40 trials per row. Trials with a gross failure ($|\varepsilon|>5\%$) are excluded from both columns.}
+\label{tab:A7}
+\end{table}
+\begin{table}[H]\centering\small
+\input{tables/A7_mount.tex}
+\caption{Mean absolute dimension error (mm) for four CCTV mounting positions, 30 trials each.}
+\label{tab:A7m}
+\end{table}
+\input{textA7.tex}
+
+%=====================================================================
+\section{The ArUco corner bias}
+\label{sec:corner}
+In the first end-to-end test, every CCTV frame placed the phone 13--40\,mm \emph{too far} along the CCTV ray, even with two or three markers visible and an accurate CCTV calibration (1.2\,mm, $0.02^\circ$). The result was a 1.3\% scale error, about 4\,mm on a 300\,mm box. We traced it to the corner refinement. OpenCV's \texttt{cornerSubPix} is exact for checkerboard X-corners but biased inward on the L-shaped outer corners of a marker under blur. An inward corner bias $b$ shrinks the apparent marker by $\sqrt2 b/s$ (with $s$ the marker side in pixels), and PnP turns that into a depth over-estimate of the same relative size (theory notes, Part VI).
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\linewidth]{C1_corner_bias.pdf}
+\caption{Radial corner bias (left) and implied PnP depth bias (right) against marker size in pixels, for four OpenCV refinement methods (blur $\sigma=0.7$\,px, 25 renders per point, error bars $\pm2$\,SE).}
+\label{fig:corner}
+\end{figure}
+\begin{table}[H]\centering\small
+\input{tables/C1.tex}
+\caption{Mean radial corner bias (px; negative = inward) by marker size and blur.}
+\label{tab:C1}
+\end{table}
+\input{textC1.tex}
+
+%=====================================================================
+\section{Level B: end to end on rendered images}
+\label{sec:B}
+Each run renders a room with a target box (small about 120$\times$80$\times$60, medium about 300$\times$200$\times$150, large about 500$\times$350$\times$300\,mm, each dimension randomised $\pm$10\%, random yaw), a distractor box, 50 phone frames (1920$\times$1440) and 50 synchronised 4K CCTV frames. The pipeline is the real one: COLMAP SIFT SfM, ArUco detection (AprilTag-style refinement unless stated), PnP, Umeyama, joint BA, support plane, segmentation and cuboid fit.
+
+\begin{table}[H]\centering\small
+\input{tables/B1_main.tex}
+\caption{Level B main results: cuboid-fit MAE in mm (worst single-dimension error in parentheses), 6 scenes per size.}
+\label{tab:B1}
+\end{table}
+\begin{figure}[H]\centering
+\includegraphics[width=0.8\linewidth]{B1_main.pdf}
+\caption{Worst of the three dimension errors in each Level-B run, by method and box size (log scale; dashed: 1\,mm).}
+\label{fig:B1}
+\end{figure}
+\begin{table}[H]\centering\small
+\resizebox{\linewidth}{!}{\input{tables/B1_estimators.tex}}
+\caption{Dimension estimator comparison on the same Level-B point clouds (MAE, mm).}
+\label{tab:Best}
+\end{table}
+\input{textB1.tex}
+
+\subsection{Ablations}
+\begin{table}[H]\centering\small
+\input{tables/B_ablation.tex}
+\caption{Level-B ablations on medium boxes: cuboid-fit MAE (mm). ``runs'' counts successful runs over attempted runs.}
+\label{tab:Babl}
+\end{table}
+\input{textB2.tex}
+
+%=====================================================================
+\section{Discussion}
+\label{sec:disc}
+\input{discussion.tex}
+
+%=====================================================================
+\section{Threats to validity}
+\label{sec:threats}
+\begin{itemize}[nosep]
+\item \textbf{Simulation only.} The renderer is exact for planar Lambertian surfaces with procedural texture. Real scenes add specular and transparent surfaces, rounded edges, shadows, auto-exposure, and rolling shutter (not modelled). Real SIFT matching is harder.
+\item \textbf{Boxes only.} The cuboid model is exact for the targets. General objects need an oriented bounding box from a mesh, where ``length'' itself must be defined.
+\item \textbf{Ideal calibration is assumed unless swept.} The phone intrinsics are known (except in B7/B8), synchronisation is perfect (except in A3), and the hand--eye offset is exact (except in A3).
+\item \textbf{The ROI is taken from a rendered label mask} as a stand-in for a CCTV detector; only its rough location (about 5\,mm error) is used.
+\item \textbf{Trial counts are modest} (30--60 Level-A trials per setting, 4--6 scenes per Level-B condition). Small differences are within noise.
+\end{itemize}
+
+%=====================================================================
+\section{Next steps}
+\label{sec:next}
+\begin{enumerate}[nosep]
+\item \textbf{Real capture protocol.} A 4K IP camera in a corner; floor markers surveyed with a tape and laser distance meter; a 3-D printed cube with five AprilTag/ArUco faces on a phone clamp; a hardware or audio sync cue; a set of 10 objects measured with a caliper ($\pm$0.02\,mm).
+\item \textbf{Learned baselines on GPU}: MapAnything (with and without CCTV poses as input), VGGT, MASt3R. Installing third-party model code was not permitted in this session and needs approval.
+\item \textbf{General shapes}: cylinders and free-form objects, a mesh-based OBB, and a definition of length, breadth and depth for non-boxes.
+\item \textbf{Rolling-shutter modelling} in the joint BA; motion-blur-aware capture guidance.
+\item \textbf{Online feedback} to the user: per-face coverage and predicted uncertainty from the BA covariance, so the app can say ``walk to the left side'' until every dimension is observable.
+\end{enumerate}
+
+%=====================================================================
+\section{Research log}
+\label{sec:log}
+\begin{description}[nosep,leftmargin=1em]
+\item[3--4 Nov 2026 (v0.1).] Literature search; project, git and venv set up. Renderer, scene, geometry, BA (scipy trust region abandoned for a custom LM/Schur), measurement and Level A. Bugs found and fixed on the way: mirrored textures (wrong normal convention), a NaN polygon clip, a pose-flip outlier in Umeyama, the support plane picking a box top or a tilted plane, DBSCAN fragmenting sparse SIFT clouds, an unobserved face inflating length, and the ArUco corner bias. Level-A sweeps, the corner-bias study and Level-B runs completed for this version.
+\end{description}
+
+%=====================================================================
+\begin{thebibliography}{99}\small
+\bibitem{hz2004} R.~Hartley and A.~Zisserman. \emph{Multiple View Geometry in Computer Vision}, 2nd ed. Cambridge University Press, 2004.
+\bibitem{zhang2000} Z.~Zhang. A flexible new technique for camera calibration. \emph{IEEE TPAMI} 22(11), 2000.
+\bibitem{triggs2000} B.~Triggs, P.~McLauchlan, R.~Hartley, A.~Fitzgibbon. Bundle adjustment --- a modern synthesis. \emph{Vision Algorithms: Theory and Practice}, 2000.
+\bibitem{umeyama1991} S.~Umeyama. Least-squares estimation of transformation parameters between two point patterns. \emph{IEEE TPAMI} 13(4), 1991.
+\bibitem{andreff2001} N.~Andreff, R.~Horaud, B.~Espiau. Robot hand-eye calibration using structure-from-motion. \emph{IJRR} 20(3), 2001.
+\bibitem{ippe2014} T.~Collins, A.~Bartoli. Infinitesimal plane-based pose estimation. \emph{IJCV} 109, 2014.
+\bibitem{fraunhofer1990} Stereoscopic inspection with different camera arrangements (Fraunhofer, 1990), reported accuracy better than 0.5\% at 353--1278\,mm. publica.fraunhofer.de.
+\bibitem{stereoaccuracy2024} Distance estimation with a stereo camera and accuracy determination. \emph{Applied Sciences}, 2024.
+\bibitem{luhmann2014} T.~Luhmann, S.~Robson, S.~Kyle, J.~Boehm. \emph{Close-Range Photogrammetry and 3D Imaging}. De Gruyter, 2014.
+\bibitem{rockscale} Scale and orientation considerations in photogrammetric analysis for rock engineering (smartphone, scale bars vs markers vs cubes). Taylor \& Francis, doi:10.1201/9781003559047-152.
+\bibitem{svoboda2005} T.~Svoboda, D.~Martinec, T.~Pajdla. A convenient multi-camera self-calibration for virtual environments. \emph{Presence} 14(4), 2005.
+\bibitem{merriaux2017} P.~Merriaux et al. A study of Vicon system positioning performance. \emph{Sensors} 17(7), 2017.
+\bibitem{optitrack2018} Multicamera optical tracker assessment for computer aided surgery applications. \emph{IEEE Access}, 2018.
+\bibitem{mishra2022} S.~Mishra et al. Look both ways: bidirectional visual sensing for automatic multi-camera registration. arXiv:2208.07362, 2022.
+\bibitem{survnav2021} Enabling surveillance cameras to navigate. \emph{ACM}, doi:10.1145/3446633.
+\bibitem{snavely2006} N.~Snavely, S.~Seitz, R.~Szeliski. Photo tourism. \emph{SIGGRAPH}, 2006.
+\bibitem{colmap2016} J.~L.~Sch\"onberger, J.-M.~Frahm. Structure-from-motion revisited. \emph{CVPR}, 2016.
+\bibitem{glomap2024} L.~Pan, D.~Barath, M.~Pollefeys, J.~L.~Sch\"onberger. Global structure-from-motion revisited. \emph{ECCV}, 2024.
+\bibitem{nutzi2011} G.~N\"utzi, S.~Weiss, D.~Scaramuzza, R.~Siegwart. Fusion of IMU and vision for absolute scale estimation in monocular SLAM. \emph{J.\ Intell.\ Robot.\ Syst.} 61, 2011.
+\bibitem{orbslam3} C.~Campos et al. ORB-SLAM3. \emph{IEEE T-RO} 37(6), 2021.
+\bibitem{cubeslam} S.~Yang, S.~Scherer. CubeSLAM: monocular 3-D object SLAM. \emph{IEEE T-RO} 35(4), 2019.
+\bibitem{s22head} Accuracy of Samsung Galaxy S22-series photogrammetry on a mannequin head. \emph{Sensors} 23(21):9008, 2023.
+\bibitem{mesoscopic2020} Mesoscopic photogrammetry with an unstabilized phone camera. arXiv:2012.06044.
+\bibitem{metricdyn2018} Estimating metric poses of dynamic objects using monocular visual-inertial fusion. arXiv:1808.06753, 2018.
+\bibitem{rsba2012} J.~Hedborg, P.-E.~Forss\'en, M.~Felsberg, E.~Ringaby. Rolling shutter bundle adjustment. \emph{CVPR}, 2012.
+\bibitem{aruco2014} S.~Garrido-Jurado et al. Automatic generation and detection of highly reliable fiducial markers under occlusion. \emph{Pattern Recognition} 47(6), 2014.
+\bibitem{apriltag2016} J.~Wang, E.~Olson. AprilTag 2: efficient and robust fiducial detection. \emph{IROS}, 2016.
+\bibitem{abbas2019} S.~M.~Abbas et al. Analysis and improvements in AprilTag based state estimation. \emph{Sensors} 19(24), 2019.
+\bibitem{fmac2025} FMAC: a fair fiducial marker accuracy comparison software. arXiv:2509.17345, 2025.
+\bibitem{dust3r} S.~Wang et al. DUSt3R: geometric 3D vision made easy. \emph{CVPR}, 2024.
+\bibitem{mast3r} V.~Leroy, Y.~Cabon, J.~Revaud. Grounding image matching in 3D with MASt3R. \emph{ECCV}, 2024.
+\bibitem{vggt} J.~Wang et al. VGGT: Visual geometry grounded transformer. \emph{CVPR}, 2025.
+\bibitem{mapanything} N.~Keetha et al. MapAnything: universal feed-forward metric 3D reconstruction. \emph{3DV}, 2026 (arXiv:2509.13414).
+\bibitem{ricelake} Rice Lake Weighing Systems. iDimension Plus parcel static dimensioning system, datasheet (NTEP, 5\,mm at 1.2\,m).
+\bibitem{criminisi2000} A.~Criminisi, I.~Reid, A.~Zisserman. Single view metrology. \emph{IJCV} 40(2), 2000.
+\bibitem{dimensionapp} DimensionApp: Android app to estimate object dimensions. arXiv:1609.07597.
+\end{thebibliography}
+\end{document}

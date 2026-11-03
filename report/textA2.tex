@@ -1,1 +1,5 @@
-(pending)
+\textbf{Findings (A2).}
+\begin{itemize}[nosep]
+\item \textbf{Frames.} Umeyama error falls as $1/\sqrt N$ (0.51, 0.35, 0.24, 0.18\,mm for $N=$10, 20, 40, 80; dashed reference line), as Equation (scale variance) in the theory notes predicts. Joint BA starts lower and flattens (0.13 to 0.05\,mm). Even 10 frames give sub-millimetre mean error.
+\item \textbf{Coverage is decisive and is \emph{not} fixed by better scale.} With a $30$--$45^\circ$ arc, even the oracle-scale reconstruction has 2.45\,mm mean and 27\,mm p95 error, because faces the camera never saw cannot be measured. At $170$--$190^\circ$ the error is still 0.4\,mm mean, 3--6\,mm p95. Beyond $260^\circ$ every method reaches its floor. The capture protocol must require a near-complete orbit, and the app should check per-face coverage.
+\end{itemize}

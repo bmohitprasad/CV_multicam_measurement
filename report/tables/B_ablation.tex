@@ -1,10 +1,15 @@
 \begin{tabular}{@{}lrrrrr@{}}\toprule
-Condition & runs & oracle & marker & Umeyama & joint BA\\\midrule
-Default (medium boxes) & 6/6 & 0.32 & 0.40 & 0.37 & 0.35\\
-Partial orbit 200--250$^\circ$ & 4/4 & 6.37 & 6.32 & 6.43 & 6.54\\
-Low-texture object & 4/4 & 128.11 & 143.07 & 133.90 & 144.69\\
-Motion blur 2--6 px & 4/4 & 0.25 & 0.30 & 0.34 & 0.31\\
-Webcam 1280$\times$720, noisier & 4/4 & 0.47 & 0.29 & 0.58 & 0.50\\
-CCTV 1080p & 4/4 & 0.24 & 0.30 & 0.72 & 0.61\\
-20 frames & 4/4 & 0.24 & 0.31 & 0.32 & 0.25\\
+Condition & measured & oracle & marker & Umeyama & joint BA\\\midrule
+Default (medium boxes) & 6/6 & 0.27 & 0.37 & 0.34 & 0.33\\
+cornerSubPix refinement (CCTV) & 6/6 & 0.27 & 0.66 & 2.65 & 1.57\\
+Partial orbit 200--250$^\circ$ & 4/4 & 6.32 & 6.26 & 6.41 & 6.55\\
+Partial orbit, no free-space term & 4/4 & 7.00 & 6.94 & 7.10 & 7.11\\
+Low-texture object & 2/4 & 141.09 & 128.46 & 130.24 & 127.18\\
+Motion blur 2--6 px & 4/4 & 0.32 & 0.38 & 0.41 & 0.38\\
+Webcam 1280$\times$720, noisier & 4/4 & 0.56 & 0.37 & 0.69 & 0.63\\
+COLMAP self-calibration & 6/6 & 0.24 & 0.42 & 0.25 & 0.23\\
+Phone focal error 1\% (fixed) & 6/6 & 1.99 & 0.45 & 1.88 & 1.88\\
+CCTV focal error 1\% & 6/6 & 0.27 & 0.37 & 0.85 & 0.31\\
+CCTV 1080p & 4/4 & 0.21 & 0.31 & 0.75 & 0.68\\
+20 frames & 4/4 & 0.15 & 0.25 & 0.25 & 0.17\\
 \bottomrule\end{tabular}

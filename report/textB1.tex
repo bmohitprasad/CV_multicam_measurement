@@ -1,1 +1,14 @@
-(pending)
+\textbf{Findings (Level B).}
+\begin{itemize}[nosep]
+\item \textbf{Fusion reaches millimetre accuracy end to end.} With joint BA, all 18 box scenes have every dimension within 1\,mm. The worst single error is 0.81\,mm, and MAE is 0.25, 0.33 and 0.19\,mm for small, medium and large boxes. Two-step Umeyama fusion is close (0.28--0.34\,mm, also 100\% within 1\,mm). The median CCTV scale error is 0.05\% (maximum 0.23\%).
+\item \textbf{Fusion matches the oracle-scale floor.} Oracle scale gives 0.17--0.27\,mm, so the remaining error is in the phone reconstruction and the cuboid fit, not in the scale. A small positive length bias of about 0.2\,mm and a negative height bias of about 0.3\,mm remain; they come from SIFT points near silhouettes and from the support plane.
+\item \textbf{A printed marker} beside the object is as good on average (0.15--0.37\,mm) but less reliable (94\%; its scale comes from four corners in about 30 views, median scale error 0.04\%, maximum 0.34\%). \textbf{IMU-like scale} (1\%) gives 0.9--3.7\,mm, growing with size: only 33\% of scenes are within 1\,mm.
+\item \textbf{The estimator matters as much as the scale.} On the same point clouds, extreme-point extent errs by about 31\,mm and trimmed extent by about 9\,mm, against 0.26\,mm for the cuboid fit. The local support plane improves the cuboid fit from 0.31 to 0.26\,mm by removing two height outliers of 2.0--2.6\,mm. Automatic box/cylinder selection chose ``box'' in 100\% of box scenes.
+\item \textbf{Cylinders} (Table~\ref{tab:cyl}): 0.20--0.26\,mm with joint BA, worst error 0.90\,mm, ``cylinder'' selected in 100\% of runs.
+\item \textbf{Runtime} (median per scene, 50 frames): about 45\,s for COLMAP with 8 threads and 15\,s for the joint BA in Python, on CPU.
+\end{itemize}
+\begin{table}[H]\centering\small
+\input{tables/B11_cylinder.tex}
+\caption{Level B, vertical cylinders (diameter $\times$ height about 70$\times$100, 160$\times$220 and 300$\times$400\,mm, $\pm$10\%), 4 scenes per size. MAE in mm of the automatically selected primitive; last column: share of runs where model selection chose the cylinder.}
+\label{tab:cyl}
+\end{table}

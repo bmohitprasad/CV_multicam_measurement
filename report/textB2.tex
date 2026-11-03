@@ -1,1 +1,8 @@
-(pending)
+\textbf{Findings (ablations).}
+\begin{itemize}[nosep]
+\item \textbf{Corner refinement is decisive end to end.} With \texttt{cornerSubPix} on the CCTV markers, the median scale error rises from 0.05\% to 1.2\%, and fusion error from about 0.33 to 2.65\,mm (Umeyama) and 1.57\,mm (joint BA). The oracle column is unchanged, which confirms the error enters through scale alone.
+\item \textbf{The phone's intrinsics must be self-calibrated or accurate.} COLMAP self-calibration is as good as perfect calibration (0.23\,mm). A fixed focal length that is 1\% wrong gives 1.9--2.0\,mm for every trajectory-scaled method but only 0.45\,mm with the printed marker, as Level A predicted.
+\item \textbf{A CCTV focal error of 1\%} hurts Umeyama (0.85\,mm) but hardly the joint BA (0.31\,mm), as in Level A.
+\item \textbf{Robust to capture quality}: motion blur of 2--6\,px (0.38\,mm), 20 instead of 50 frames (0.17\,mm), and a noisier 1280$\times$720 webcam (0.63\,mm) all stay sub-millimetre. \textbf{A 1080p CCTV} roughly doubles the fusion error (0.68\,mm), because the cube is then about 20\,px wide.
+\item \textbf{Failure modes.} A $200$--$250^\circ$ orbit gives 6.3--6.6\,mm whatever the scale source; the free-space term only reduces it from 7.1. A \textbf{low-texture object} defeats SIFT. Two of four scenes gave no measurement, and two segmented the neighbouring textured box instead, a silent wrong-object failure. Both need detection and guidance (coverage check, a texture/feature count on the target) and, for plain objects, a silhouette-based method (Section~\ref{sec:next}).
+\end{itemize}

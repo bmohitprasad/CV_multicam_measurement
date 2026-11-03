@@ -1,1 +1,14 @@
-(pending)
+\textbf{The problem.} Measure the length, breadth and height of objects in a room to millimetre accuracy, using a fixed corner camera (CCTV) and a hand-held phone or webcam.
+
+\textbf{The central finding: the roles are the reverse of the original intuition.} The CCTV's pixel covers about 2\,mm (4K) to 4\,mm (1080p) of an object 3.6\,m away, and a single fixed view has no depth. So the CCTV cannot be the precise sensor. The phone, 5 times closer and moving all around the object, gives precise \emph{shape} but no \emph{scale}. The CCTV, calibrated in a metric room frame, can supply exactly what the phone lacks, scale and global frame, by tracking a small marker cube mounted on the phone.
+
+\textbf{What this version establishes (all in simulation).}
+\begin{itemize}[nosep]
+\item A complete, working pipeline: exact renderer, COLMAP SfM, ArUco cube tracking, a custom joint bundle adjustment that fuses phone features with CCTV cube pixels, and robust primitive fitting.
+\item \textbf{End to end on rendered images, the joint fusion measures every dimension of 18/18 boxes within 1\,mm} (MAE 0.19--0.33\,mm, worst 0.81\,mm) and cylinders at 0.20--0.26\,mm. The CCTV alone gives 1.2\,mm mean but 4.2\,mm p95 (15\% of trials within 1\,mm), two CCTVs 0.85\,mm (25\%), and phone IMU-like scale 0.9--3.7\,mm.
+\item \textbf{Joint bundle adjustment beats two-step alignment}: 3.5 times lower error in Level A, robust where two-step alignment collapses (noisy or small cube), and nearly insensitive to CCTV focal-length and rotation errors.
+\item \textbf{A newly explained systematic error}: OpenCV's default ArUco corner refinement is biased 0.1--0.5\,px inward, which inflates PnP depth by about 1\% and, end to end, raises fusion error from 0.33 to 1.6--2.7\,mm. Edge-line (AprilTag-style) refinement removes it.
+\item \textbf{The limiting factors are now known}: the physical size of the tracked cube (a size error $\delta$ becomes a scale error of exactly $\delta$), the phone's focal length (self-calibrate it), orbit coverage ($\ge 260^\circ$), surface texture, and the dimension estimator (extreme points: 31\,mm; cuboid fit: 0.26\,mm).
+\end{itemize}
+
+\textbf{What is not yet known.} Whether this holds on real cameras (rolling shutter, real lenses, exposure, specular or plain objects), for free-form objects, and against learned feed-forward models. The next version should be a real capture with caliper ground truth.

@@ -185,7 +185,7 @@ def figs_A():
     for n in ['A1_cctv_res', 'A1_cctv_sigma', 'A1_cctv_ferr', 'A1_cctv_roterr', 'A2_nframes', 'A2_arc', 'A3_cube_sigma',
               'A3_cube_side', 'A3_cube_size_err', 'A3_handeye_err', 'A3_sync', 'A4_size', 'A5_hand_sigma', 'A5_hand_ferr',
               'A6_marker_side', 'A6_marker_print']:
-        sweep_table(n, label_fmt=lambda v: str(v).replace('_', ' '))
+        sweep_table(n, label_fmt=lambda v: str(v).replace('_', ' ').replace('[', '(').replace(']', ')'))
 
 
 # ----------------------------------------------------------------------------- corner bias
@@ -261,9 +261,9 @@ def tables_B():
         f.write('\\bottomrule\\end{tabular}\n')
     # estimator comparison
     with open(os.path.join(TAB, 'B1_estimators.tex'), 'w') as f:
-        f.write('\\begin{tabular}{@{}lrrr@{}}\\toprule\nMethod & extent & trimmed & cuboid fit\\\\\\midrule\n')
+        f.write('\\begin{tabular}{@{}lrrrrr@{}}\\toprule\nMethod & extent & trimmed & cuboid, global plane & cuboid, local plane & auto primitive\\\\\\midrule\n')
         for m in BM:
-            f.write(tex(LABEL[m]) + ' & ' + ' & '.join(fmt(mae(B_err(main, m, est=e))) for e in ['extent', 'trimmed', 'boxfit']) + '\\\\\n')
+            f.write(tex(LABEL[m]) + ' & ' + ' & '.join(fmt(mae(B_err(main, m, est=e))) for e in ['extent', 'trimmed', 'boxfit_global', 'boxfit', 'primitive']) + '\\\\\n')
         f.write('\\bottomrule\\end{tabular}\n')
     # diagnostics
     def med(key):
@@ -281,17 +281,17 @@ def tables_B():
               ('B3_arc_partial', 'Partial orbit 200--250°'), ('B3_arc_partial_nofree', 'Partial orbit, no free-space term'),
               ('B4_lowtexture', 'Low-texture object'), ('B5_motionblur', 'Motion blur 2--6 px'),
               ('B6_webcam', 'Webcam 1280×720, noisier'), ('B7_selfcalib', 'COLMAP self-calibration'),
-              ('B8_phone_ferr1', 'Phone focal error 1\\% (fixed)'), ('B8_cctv_ferr1', 'CCTV focal error 1\\%'),
+              ('B8_phone_ferr1', 'Phone focal error 1% (fixed)'), ('B8_cctv_ferr1', 'CCTV focal error 1%'),
               ('B9_cctv1080', 'CCTV 1080p'), ('B10_frames20', '20 frames')]
     with open(os.path.join(TAB, 'B_ablation.tex'), 'w') as f:
-        f.write('\\begin{tabular}{@{}lr' + 'r' * 4 + '@{}}\\toprule\nCondition & runs & oracle & marker & Umeyama & joint BA\\\\\\midrule\n')
+        f.write('\\begin{tabular}{@{}lr' + 'r' * 4 + '@{}}\\toprule\nCondition & measured & oracle & marker & Umeyama & joint BA\\\\\\midrule\n')
         for g, lab in groups:
             runs = loadB(g)
             if g == 'B1_main' or g == 'B2_subpix':
                 runs = [r for r in runs if r.get('size') == 'medium']
             if not runs:
                 continue
-            ok = [r for r in runs if 'fail' not in r]
+            ok = [r for r in runs if 'fail' not in r and r.get('fuse_jointba')]
             cells = [fmt(mae(B_err(ok, m))) for m in ['hand_oracle', 'hand_marker', 'fuse_umeyama', 'fuse_jointba']]
             f.write(f"{tex(lab)} & {len(ok)}/{len(runs)} & " + ' & '.join(cells) + '\\\\\n')
         f.write('\\bottomrule\\end{tabular}\n')
@@ -316,6 +316,24 @@ def tables_B():
     ax.grid(axis='x', visible=False)
     fig.savefig(os.path.join(FIG, 'B1_main.pdf'))
     plt.close(fig)
+
+
+def tables_cyl():
+    runs = loadB('B11_cylinder')
+    if not runs:
+        return
+    with open(os.path.join(TAB, 'B11_cylinder.tex'), 'w') as f:
+        f.write('\\begin{tabular}{@{}lrrrr@{}}\\toprule\nMethod & small & medium & large & model = cylinder\\\\\\midrule\n')
+        for m in BM:
+            cells = [fmt(mae(B_err(runs, m, est='primitive', size=sz))) for sz in ['small', 'medium', 'large']]
+            tag = {'hand_oracle': 'oracle', 'hand_imu': 'imu', 'hand_marker': 'marker', 'fuse_umeyama': 'umeyama', 'fuse_jointba': 'jointba'}[m]
+            sel = [r.get('model', {}).get(tag) for r in runs if 'fail' not in r]
+            acc = np.mean([x == 'cylinder' for x in sel if x]) * 100 if any(sel) else np.nan
+            f.write(tex(LABEL[m]) + ' & ' + ' & '.join(cells) + f' & {fmt(acc,0)}\\%\\\\\n')
+        f.write('\\bottomrule\\end{tabular}\n')
+    main = loadB('B1_main')
+    sel = [r.get('model', {}).get('jointba') for r in main]
+    json.dump(dict(box_selected_pct=float(np.mean([x == 'box' for x in sel if x]) * 100)), open(os.path.join(TAB, 'B1_modelsel.json'), 'w'))
 
 
 def fig_renders():
@@ -345,6 +363,7 @@ if __name__ == '__main__':
     figs_A()
     fig_corner()
     tables_B()
+    tables_cyl()
     fig_renders()
     print('figures:', sorted(os.listdir(FIG)))
     print('tables:', sorted(os.listdir(TAB)))

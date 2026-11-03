@@ -1,14 +1,14 @@
 {
  "n_reg": 50.0,
  "n_pts": 4541.5,
- "colmap_s": 44.634828329086304,
+ "colmap_s": 0.15329885482788086,
  "cctv_pos_err_mm": 0.47639805602052854,
  "roi_err_mm": 5.786008432405709,
  "traj_rmse_oracle_mm": 0.5324441786683036,
  "umeyama_scale_err_pct": 0.05086616410301392,
  "marker_scale_err_pct": 0.04309588639433981,
  "cube_track_rmse_mm": 1.723012229829489,
- "jointba_traj_rmse_mm": 0.9110814455348359,
+ "jointba_traj_rmse_mm": 0.9110814534794278,
  "n_fail": 0,
  "n_runs": 18
 }

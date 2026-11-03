@@ -1,1 +1,8 @@
-(pending)
+\textbf{Findings (A1).} CCTV-only error is exactly proportional to $\sigma_u Z/f$: it halves when the resolution doubles and doubles when the corner noise doubles (the theory lines lie on the simulated curves). Reaching 1\,mm \emph{worst-case} from a corner CCTV would need about 0.1\,px corners on an 8K sensor, which real object corners (rounded, low contrast, partly occluded) do not provide.
+
+Calibration sensitivity separates the methods sharply:
+\begin{itemize}[nosep]
+\item A \textbf{2\% CCTV focal error} raises CCTV-only error from 1.16 to 4.23\,mm, Umeyama fusion from 0.18 to 1.08\,mm, and object-corner fusion from 0.84 to 4.27\,mm. \textbf{Joint BA goes only from 0.05 to 0.16\,mm.} A focal error stretches PnP depth but leaves lateral directions almost unchanged, and the joint BA takes its scale mainly from the lateral pixel information.
+\item A \textbf{CCTV rotation error of up to $1^\circ$ leaves the joint BA unchanged} (0.067\,mm at every level). An extrinsic error rotates the whole metric frame rigidly, and rigid motions do not change lengths. CCTV-only, which relies on the plane being where the calibration says, grows from 1.16 to 7.41\,mm.
+\end{itemize}
+\emph{Design rule:} for fusion, invest in the CCTV's \emph{intrinsic} calibration; its extrinsics matter only for global coordinates, not for dimensions.

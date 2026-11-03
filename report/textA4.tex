@@ -1,1 +1,7 @@
-(pending)
+\textbf{Findings (A4--A6).}
+\begin{itemize}[nosep]
+\item \textbf{Absolute versus relative error.} CCTV-only error is \emph{absolute}: 1.16\,mm whatever the box size, set by the pixel footprint. Every scale-based method has \emph{relative} error that grows with size: IMU 0.56 $\to$ 3.83\,mm, Umeyama 0.06 $\to$ 0.38\,mm, joint BA 0.03 $\to$ 0.10\,mm from the small to the large box. For objects of a metre or more, scale accuracy, not pixel size, will decide.
+\item \textbf{Phone feature noise hardly matters} (0.3--2\,px): with thousands of points, shape noise averages out.
+\item \textbf{The phone's focal length matters for every trajectory-based scale.} With fixed intrinsics wrong by 0.5\% (1\%, 2\%), oracle, Umeyama and joint BA all err by about 1.0 (2.0, 4.1)\,mm. With a wrong focal length, the reconstructed object is too small or too large \emph{relative to the camera trajectory}, so any scale taken from the trajectory (CCTV tracking, IMU, even the true trajectory) inherits a $\delta L$ error. A \textbf{printed marker next to the object} is distorted together with the object and cancels most of it (0.18, 0.42, 0.89\,mm). \emph{Design rule:} self-calibrate the phone focal length in the BA (COLMAP does this, Level-B ablation B7), or calibrate it to about 0.1\%.
+\item \textbf{Printed scale bar}: a side of 40--150\,mm is enough (0.01--0.04\,mm), but a print-size error $\delta$ again gives exactly $\delta L$ (0.25\% $\to$ 0.54\,mm), the same law as the cube.
+\end{itemize}
