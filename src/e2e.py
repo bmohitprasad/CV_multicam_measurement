@@ -56,6 +56,9 @@ class E2EConfig:
     arc: tuple = (300, 360)            # hand-held orbit coverage (deg)
     free_space: bool = True            # use seen table points to bound unseen faces
     shape: str = 'box'                 # box | cylinder
+    silhouette: bool = False           # also run silhouette-based dimensioning (needs cover masks)
+    rs_readout: float = 0.0            # rolling-shutter readout time (s), 0 = global shutter
+    frame_dt: float = 0.5              # time between the kept frames (s): a 300-degree orbit in ~25 s
     imu_sigma: float = 0.01
     ss: int = 2
 
@@ -128,9 +131,24 @@ def render_all(cfg: E2EConfig, seed: int, workdir: str, keep_cctv_example=True):
         if cfg.motion_px > 0:
             s.motion_px = cfg.motion_px * rng.uniform(0.5, 1.5)
             s.motion_angle = rng.uniform(0, 180)
-        img, lab = r.render(room.quads, hc, s, rng)
+        if cfg.rs_readout > 0:
+            from render import render_rolling_shutter, interp_pose
+            nb = poses[i + 1] if i + 1 < len(poses) else poses[i]
+            pv = poses[i - 1] if i + 1 >= len(poses) else poses[i]
+            frac = cfg.rs_readout / cfg.frame_dt
+            if i + 1 < len(poses):
+                # row tau is exposed at time (tau - 0.5) * readout around the frame's mid-exposure pose
+                fn = lambda tau, i=i: interp_pose(poses[i], poses[i + 1], (tau - 0.5) * frac)
+            else:
+                fn = lambda tau, i=i: interp_pose(poses[i - 1], poses[i], 1 + (tau - 0.5) * frac)
+            img, cov = render_rolling_shutter(r, room.quads, hc, fn, sensor=s, rng=rng, cover_label=1)
+            lab = None
+        else:
+            img, lab, cov = r.render(room.quads, hc, s, rng, cover_label=1)
         cv2.imwrite(os.path.join(workdir, 'images', f'{i:04d}.jpg'), img, [cv2.IMWRITE_JPEG_QUALITY, 97])
-        if i == 0:
+        os.makedirs(os.path.join(workdir, 'cover'), exist_ok=True)
+        cv2.imwrite(os.path.join(workdir, 'cover', f'{i:04d}.png'), cov)
+        if i == 0 and lab is not None:
             np.save(os.path.join(workdir, 'label0.npy'), lab)
         Rcw, tcw = invert(R, t)
         cimg, clab = static.render(cube.quads_world(Rcw, tcw), sensor_c, rng)
@@ -435,7 +453,80 @@ def analyse(workdir, cfg: E2EConfig, seed: int, rec=None):
         Cj = np.array([centre(R, t) for R, t in Pj])
         res['jointba_traj_rmse_mm'] = float(np.sqrt(np.mean(np.sum((Cj - C_gt) ** 2, 1))) * 1000)
         res['fuse_jointba'] = measure_world(Xj, 'jointba')
+        if cfg.silhouette:
+            t2 = time.time()
+            res['sil_jointba'] = silhouette_measure(workdir, frames, Pj, Kc, distc, Xj, roi, cfg.shape, gt_sorted, rng)
+            res['sil_s'] = time.time() - t2
+    if cfg.silhouette:
+        P_or = []
+        for R, t in P_sfm:
+            Rw = R @ Ro.T
+            Cw0 = apply_sim(so, Ro, To, centre(R, t)[None])[0]
+            P_or.append((Rw, -Rw @ Cw0))
+        res['sil_oracle'] = silhouette_measure(workdir, frames, P_or, Kc, distc, X_or, roi, cfg.shape, gt_sorted, rng)
     return res
+
+
+def render_covers_only(cfg: E2EConfig, seed: int, workdir: str, tmp_root: str):
+    """Re-run the (deterministic) render into a temp dir to recover the target coverage masks,
+    and check that the re-rendered images are identical to the stored ones."""
+    tmp = os.path.join(tmp_root, os.path.basename(workdir))
+    shutil.rmtree(tmp, ignore_errors=True)
+    render_all(cfg, seed, tmp, keep_cctv_example=True)
+    a = cv2.imread(os.path.join(tmp, 'images', '0007.jpg'))
+    b = cv2.imread(os.path.join(workdir, 'images', '0007.jpg'))
+    same = a is not None and b is not None and float(np.abs(a.astype(int) - b.astype(int)).mean()) < 1e-6
+    if same:
+        shutil.rmtree(os.path.join(workdir, 'cover'), ignore_errors=True)
+        shutil.move(os.path.join(tmp, 'cover'), os.path.join(workdir, 'cover'))
+    shutil.rmtree(tmp, ignore_errors=True)
+    return same
+
+
+SIL_VARIANTS = {'clean': (0.0, 0.0), 'noise1px': (1.0, 0.0), 'bias+0.5px': (0.0, 0.5)}
+
+
+def silhouette_measure(workdir, frames, P_world, K, dist, Xw, roi, shape, gt_sorted, rng, variants=SIL_VARIANTS):
+    """Model-based silhouette dimensioning with metric poses; returns {variant: err (3,)} and info."""
+    from silhouette import SilhouetteFitter, visual_hull_init, init_from_hull
+    cdir = os.path.join(workdir, 'cover')
+    if not os.path.isdir(cdir):
+        return None
+    cams, covers = [], []
+    for k, f in enumerate(frames):
+        cov = cv2.imread(os.path.join(cdir, f'{f:04d}.png'), cv2.IMREAD_GRAYSCALE)
+        if cov is None:
+            continue
+        R, t = P_world[k]
+        cams.append(dict(K=K, dist=dist, R=R, t=t))
+        covers.append(cov)
+    n, d = support_plane(Xw, near_point=roi, radius=0.6, thresh=0.003)
+    if n is None:
+        return None
+    _, G = visual_hull_init(cams, covers, n, d, roi)
+    th0 = init_from_hull(G, shape)
+    if th0 is None:
+        return None
+    out, info = {}, {}
+    # visual-hull voxel baseline (1 cm voxels): extent of occupied voxel centres + one voxel
+    if len(G):
+        rect = cv2.minAreaRect((G[:, :2] * 1000).astype(np.float32))
+        w, h = rect[1]
+        vh = np.array([max(w, h) / 1000 + 0.01, min(w, h) / 1000 + 0.01, G[:, 2].max() + 0.005])
+        out['visual_hull_1cm'] = (vh - gt_sorted).tolist()
+    for name, (noise, bias) in variants.items():
+        fitter = SilhouetteFitter(cams, covers, n, d, mask_noise_px=noise, mask_bias_px=bias,
+                                  rng=np.random.default_rng(int(rng.integers(1 << 30))))
+        dims, inf = fitter.fit(th0, shape=shape)
+        # second pass with a local support plane from the fitted footprint
+        if shape == 'box':
+            n2, d2, _ = refine_support_local(Xw, n, d, np.asarray(inf['theta']))
+            fitter = SilhouetteFitter(cams, covers, n2, d2, mask_noise_px=noise, mask_bias_px=bias,
+                                      rng=np.random.default_rng(int(rng.integers(1 << 30))))
+            dims, inf = fitter.fit(inf['theta'], shape=shape)
+        out[name] = (dims - gt_sorted).tolist()
+        info[name] = inf
+    return dict(err=out, info=info)
 
 
 def run_one(cfg: E2EConfig, seed: int, root: str, rerender=False):

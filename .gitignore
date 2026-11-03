@@ -8,3 +8,4 @@ data/work/
 *.out
 *.log
 results/**/*.npz
+data/work/

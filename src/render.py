@@ -188,7 +188,7 @@ class Renderer:
 
     # ------------------------------------------------------------------
     def render(self, quads, cam: Camera, sensor: SensorModel | None = None, rng=None,
-               static_cache=None, return_cache=False):
+               static_cache=None, return_cache=False, cover_label=None):
         """Full render. static_cache lets the static scene be reused for a fixed camera."""
         Kr, Wr, Hr, mapx, mapy = self._render_K(cam)
         if static_cache is not None:
@@ -202,7 +202,58 @@ class Renderer:
         img = cv2.resize(hi, (cam.width, cam.height), interpolation=cv2.INTER_AREA)
         lab = lab_hi[(self.ss - 1) // 2::self.ss, (self.ss - 1) // 2::self.ss][:cam.height, :cam.width]
         img = apply_sensor(img, sensor, rng) if sensor is not None else np.clip(img, 0, 255).astype(np.uint8)
+        if cover_label is not None:
+            # sub-pixel-unbiased coverage of one label (area fraction per final pixel, 0..255)
+            cov = cv2.resize((lab_hi == cover_label).astype(np.float32), (cam.width, cam.height),
+                             interpolation=cv2.INTER_AREA)
+            return img, lab, (cov * 255 + 0.5).astype(np.uint8)
         return img, lab
+
+
+def render_rolling_shutter(renderer: Renderer, quads, cam: Camera, pose_fn, n_bands=72, sensor=None, rng=None,
+                           cover_label=None):
+    """Rolling-shutter image: rows of band b are exposed with pose_fn(tau_b), tau in [0,1] top->bottom.
+
+    Each band is rendered only over the pinhole rows its distorted rows need, so the cost is close to a
+    single global-shutter render."""
+    ss = renderer.ss
+    Kr, Wr, Hr, mapx, mapy = renderer._render_K(cam)
+    H, W = cam.height, cam.width
+    edges = np.linspace(0, H, n_bands + 1).astype(int)
+    img = np.zeros((H, W, 3), np.float32)
+    cov = np.zeros((H, W), np.float32) if cover_label is not None else None
+    for b in range(n_bands):
+        r0, r1 = edges[b], edges[b + 1]
+        if r1 <= r0:
+            continue
+        R, t = pose_fn((r0 + r1) / 2.0 / H)
+        my = mapy[r0 * ss:r1 * ss]
+        mx = mapx[r0 * ss:r1 * ss]
+        y0 = max(int(np.floor(my.min())) - 2, 0)
+        y1 = min(int(np.ceil(my.max())) + 3, Hr)
+        Kb = Kr.copy()
+        Kb[1, 2] -= y0
+        col, _, lab = renderer.render_pinhole(quads, Kb, R, t, Wr, y1 - y0)
+        hi = cv2.remap(col, mx, my - y0, cv2.INTER_LINEAR)
+        img[r0:r1] = cv2.resize(hi, (W, r1 - r0), interpolation=cv2.INTER_AREA)
+        if cover_label is not None:
+            lh = cv2.remap(lab, mx, my - y0, cv2.INTER_NEAREST)
+            cov[r0:r1] = cv2.resize((lh == cover_label).astype(np.float32), (W, r1 - r0), interpolation=cv2.INTER_AREA)
+    out = apply_sensor(img, sensor, rng) if sensor is not None else np.clip(img, 0, 255).astype(np.uint8)
+    if cover_label is not None:
+        return out, (cov * 255 + 0.5).astype(np.uint8)
+    return out
+
+
+def interp_pose(P0, P1, a):
+    """Interpolate world->camera poses: camera centre linearly, rotation by slerp (a may be <0 or >1)."""
+    from geometry import rvec_of, rodrigues
+    (R0, t0), (R1, t1) = P0, P1
+    C0, C1 = -R0.T @ t0, -R1.T @ t1
+    dR = R1 @ R0.T
+    R = rodrigues(a * rvec_of(dR)) @ R0
+    C = C0 + a * (C1 - C0)
+    return R, -R @ C
 
 
 class StaticCamera:

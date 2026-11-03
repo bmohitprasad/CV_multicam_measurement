@@ -27,6 +27,12 @@ JOBS = {
     'B9_cctv1080':   ('c1080',  {'cctv_res': (1920, 1080)}, ['medium'], range(4)),
     'B10_frames20':  ('f20',    {'n_frames': 20}, ['medium'], range(4)),
     'B11_cylinder':  ('cyl',    {'shape': 'cylinder'}, ['small', 'medium', 'large'], range(4)),
+    # v0.2: silhouette-based dimensioning (needs cover masks from experiments/render_covers.py)
+    'B12_sil_main':   ('main',  {'silhouette': True}, ['small', 'medium', 'large'], range(6)),
+    'B12_sil_lowtex': ('plain', {'silhouette': True, 'texture': 'plain'}, ['medium'], range(4)),
+    'B13_rs25':       ('rs25',  {'rs_readout': 0.025, 'silhouette': True}, ['medium'], range(4)),
+    'B13_rs50':       ('rs50',  {'rs_readout': 0.050, 'silhouette': True}, ['medium'], range(4)),
+    'B12_sil_cyl':    ('cyl',   {'silhouette': True, 'shape': 'cylinder'}, ['small', 'medium', 'large'], range(4)),
 }
 
 
