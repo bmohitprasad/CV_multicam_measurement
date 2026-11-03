@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+data/renders/
+data/work/
+*.aux
+*.toc
+*.out
+*.log
+results/**/*.npz
