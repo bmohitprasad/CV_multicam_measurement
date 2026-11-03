@@ -59,6 +59,7 @@ class E2EConfig:
     silhouette: bool = False           # also run silhouette-based dimensioning (needs cover masks)
     rs_readout: float = 0.0            # rolling-shutter readout time (s), 0 = global shutter
     frame_dt: float = 0.5              # time between the kept frames (s): a 300-degree orbit in ~25 s
+    rs_ba: float = 0.0                 # if > 0: also run rolling-shutter joint BA with this readout time (s)
     imu_sigma: float = 0.01
     ss: int = 2
 
@@ -453,6 +454,17 @@ def analyse(workdir, cfg: E2EConfig, seed: int, rec=None):
         Cj = np.array([centre(R, t) for R, t in Pj])
         res['jointba_traj_rmse_mm'] = float(np.sqrt(np.mean(np.sum((Cj - C_gt) ** 2, 1))) * 1000)
         res['fuse_jointba'] = measure_world(Xj, 'jointba')
+        if cfg.rs_ba > 0:
+            from ba_rs import BARS
+            t3 = time.time()
+            bars = BARS(Kc, distc, P0, Xw0[sel], ob, cctv=cctv, cube_obs=cube_obs, cube_local=cube_local,
+                        R_cc=tc.R_cc, t_cc=tc.t_cc, sigma_h=0.7, sigma_c=0.35, huber=2.5,
+                        readout=cfg.rs_ba, img_h=cfg.hand_res[1],
+                        frame_dt=cfg.frame_dt if len(frames) == cfg.n_frames else None)
+            Prs, Xrs, vel = bars.solve(max_iter=40)
+            res['rsba_s'] = time.time() - t3
+            res['rsba_mean_w_deg_s'] = float(np.degrees(np.linalg.norm(vel['W'], axis=1).mean()))
+            res['fuse_jointba_rs'] = measure_world(Xrs, 'jointba_rs')
         if cfg.silhouette:
             t2 = time.time()
             res['sil_jointba'] = silhouette_measure(workdir, frames, Pj, Kc, distc, Xj, roi, cfg.shape, gt_sorted, rng)
