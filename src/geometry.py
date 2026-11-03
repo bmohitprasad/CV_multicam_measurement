@@ -237,3 +237,17 @@ def ransac_plane(P, thresh, iters=500, rng=None, normal_hint=None, max_angle_deg
     inl = np.abs(P @ n - d) < thresh
     n, d = fit_plane(P[inl])
     return n, d, inl
+
+
+def umeyama_robust(src, dst, iters=4, k=3.0, min_thresh=0.01):
+    """Umeyama with iterative rejection of gross outliers (e.g. flipped single-marker PnP poses)."""
+    src, dst = np.asarray(src, float), np.asarray(dst, float)
+    keep = np.ones(len(src), bool)
+    for _ in range(iters):
+        s, R, T = umeyama(src[keep], dst[keep])
+        r = np.linalg.norm(apply_sim(s, R, T, src) - dst, axis=1)
+        new = r < max(k * np.median(r[keep]), min_thresh)
+        if new.sum() < 3 or (new == keep).all():
+            break
+        keep = new
+    return s, R, T, keep
