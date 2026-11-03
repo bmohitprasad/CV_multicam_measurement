@@ -29,6 +29,9 @@ SWEEPS = {
     'A5_hand_sigma': ('hand_sigma', [0.3, 0.5, 1.0, 2.0], FUSE + ['hand_marker'], 30),
     'A5_hand_ferr': ('hand_f_err', [0.0, 0.005, 0.01, 0.02], FUSE + ['hand_marker'], 30),
     'A6_marker_side': ('marker_side', [0.04, 0.08, 0.15], ['hand_marker'], 30),
+    'A7_scale_theory': ('cctv_cube_sigma', [0.25, 0.5, 1.0, 2.0], ['fuse_umeyama'], 40),
+    'A7_cctv_mount': ('cctv_pos', [(0.15, 0.15, 1.0), (0.15, 0.15, 1.8), (0.15, 0.15, 2.6), (2.2, 1.7, 2.75)],
+                      ['cctv_mono', 'fuse_umeyama', 'fuse_jointba'], 30),
     'A6_marker_print': ('marker_print_err', [0.0, 0.0025, 0.005, 0.01], ['hand_marker'], 30),
 }
 
@@ -47,7 +50,8 @@ def main(names):
             res = run_many(cfg, range(1000, 1000 + n), methods, procs=48)
             summ = summarise(res)
             rows.append(dict(param=param, value=v, summary=summ,
-                             raw={k: [r[k].tolist() for r in res if k in r] for k in methods},
+                             raw={k: [np.asarray(r[k]).tolist() for r in res if k in r] for k in methods},
+                             diag={k: [r[k] for r in res if k in r] for k in ('scale_eps', 'scale_pred', 'track_err_ray_mm', '_so')},
                              errors=[r['error'] for r in res if 'error' in r]))
             print(name, v, f'{time.time()-t0:.0f}s', {k: (round(s['mae'], 3), round(s['p95'], 3)) for k, s in summ.items() if k != '_errors'}, 'err', summ['_errors'], flush=True)
         json.dump(dict(name=name, param=param, methods=methods, rows=rows, config=asdict(Config())), open(path, 'w'), default=str)

@@ -328,6 +328,7 @@ def simulate(cfg: Config, seed: int, methods=None):
         # oracle similarity: align the (gauge-free) reconstruction to the true camera centres
         Cf = np.array([centre(R, t) for R, t in P_free])
         so, Ro, To = umeyama(Cf, Cgt)
+        out['_so'] = so
         dims_or = measure(apply_sim(so, Ro, To, X_free), labg)
         if 'hand_oracle' in methods:
             out['hand_oracle'] = dims_or - gt
@@ -379,7 +380,7 @@ def simulate(cfg: Config, seed: int, methods=None):
         t_cc_b = cube.t_cc + cfg.handeye_err * rng.standard_normal(3) / np.sqrt(3)
 
         if 'fuse_umeyama' in methods:
-            Cw, Cs = [], []
+            Cw, Cs, Ct = [], [], []
             for i in range(len(poses)):
                 o = cube_obs[cube_obs[:, 0] == i]
                 if len(o) < 4:
@@ -396,8 +397,18 @@ def simulate(cfg: Config, seed: int, methods=None):
                 Cw.append(cam1_b['R'].T @ (Xc1 - cam1_b['t']))        # -> world
                 R, t = P_free[i]
                 Cs.append(centre(R, t))
+                Ct.append(Cgt[i])
             if len(Cw) >= 3:
-                s_, R_, T_, _ = umeyama_robust(np.array(Cs), np.array(Cw))
+                s_, R_, T_, keep = umeyama_robust(np.array(Cs), np.array(Cw))
+                # theory check (notes eq. scalevar): sigma_s/s ~ sigma_rad / (r_rms sqrt(N))
+                Cw_, Ct_ = np.array(Cw)[keep], np.array(Ct)[keep]
+                dc = Ct_ - Ct_.mean(0)
+                rr = np.linalg.norm(dc, axis=1)
+                e_rad = np.sum((Cw_ - Ct_) * dc / rr[:, None], 1)
+                e_rad = e_rad - e_rad.mean()
+                out['scale_eps'] = float(s_ / so - 1)
+                out['scale_pred'] = float(np.sqrt(np.mean(e_rad ** 2)) / (np.sqrt(np.mean(rr ** 2)) * np.sqrt(len(rr))))
+                out['track_err_ray_mm'] = float(np.sqrt(np.mean(np.sum((Cw_ - Ct_) ** 2, 1))) * 1000)
                 out['fuse_umeyama'] = measure(apply_sim(s_, R_, T_, X_free), labg) - gt
 
         if 'fuse_jointba' in methods:
@@ -440,7 +451,7 @@ def _safe_sim(cfg, seed, methods):
 
 
 def summarise(res):
-    keys = sorted({k for r in res for k in r if k != 'error'})
+    keys = sorted({k for r in res for k in r if k != 'error' and not k.startswith('_') and not np.isscalar(r[k])})
     out = {}
     for k in keys:
         E = np.array([r[k] for r in res if k in r]) * 1000  # mm

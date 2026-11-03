@@ -29,6 +29,7 @@ class Quad:
     label: int = 0            # object label (0 = background)
     two_sided: bool = False
     shade: float = 1.0        # Lambertian shading factor applied to texture
+    uv_poly: np.ndarray = None  # optional convex polygon in texture coords [0,1]^2 (e.g. a disc)
 
     @property
     def normal(self):
@@ -38,6 +39,8 @@ class Quad:
         return n / np.linalg.norm(n)
 
     def corners(self):
+        if self.uv_poly is not None:
+            return self.P0 + self.uv_poly[:, :1] * self.U + self.uv_poly[:, 1:2] * self.V
         return np.array([self.P0, self.P0 + self.U, self.P0 + self.U + self.V, self.P0 + self.V])
 
 

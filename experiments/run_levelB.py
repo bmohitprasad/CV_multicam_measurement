@@ -26,6 +26,7 @@ JOBS = {
                      ['medium'], range(4)),
     'B9_cctv1080':   ('c1080',  {'cctv_res': (1920, 1080)}, ['medium'], range(4)),
     'B10_frames20':  ('f20',    {'n_frames': 20}, ['medium'], range(4)),
+    'B11_cylinder':  ('cyl',    {'shape': 'cylinder'}, ['small', 'medium', 'large'], range(4)),
 }
 
 

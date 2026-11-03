@@ -121,6 +121,81 @@ def boxfit(P, n, d, init=None, f_scale=0.002, free_bottom=False, support_pts=Non
                                                 face_counts=counts.tolist())
 
 
+def cylfit(P, n, d, f_scale=0.002):
+    """Fit a vertical capped cylinder (centre, radius, height) resting on plane (n, d)."""
+    Q = to_plane_coords(P, n, d)
+    c0 = np.median(Q[:, :2], axis=0)
+    r0 = np.percentile(np.linalg.norm(Q[:, :2] - c0, axis=1), 90)
+    x0 = np.array([c0[0], c0[1], r0, np.percentile(Q[:, 2], 99)])
+
+    def res(x):
+        cx, cy, r, H = x
+        rho = np.hypot(Q[:, 0] - cx, Q[:, 1] - cy)
+        dd = np.c_[rho - r, np.abs(Q[:, 2] - H / 2) - H / 2]
+        return np.linalg.norm(np.maximum(dd, 0), axis=1) + np.minimum(dd.max(1), 0)
+
+    sol = least_squares(res, x0, loss='soft_l1', f_scale=max(4 * f_scale, 0.004), x_scale='jac')
+    sol = least_squares(res, sol.x, loss='soft_l1', f_scale=f_scale, x_scale='jac')
+    cx, cy, r, H = sol.x
+    rr = res(sol.x)
+    return np.array([2 * abs(r), 2 * abs(r), H]), dict(x=sol.x, rms=float(np.sqrt(np.mean(rr ** 2))),
+                                                      robust=float(np.median(np.abs(rr))))
+
+
+def fit_primitive(P, n, d, f_scale=0.002, support_pts=None):
+    """Model selection between cuboid and cylinder by the median absolute surface residual."""
+    db, ib = boxfit(P, n, d, f_scale=f_scale, support_pts=support_pts)
+    Q = to_plane_coords(P, n, d)
+    # robust residual of the box for a fair comparison
+    cx, cy, a, L, W, H = ib['x'][:6]
+    c_, s_ = np.cos(a), np.sin(a)
+    u, v = Q[:, 0] - cx, Q[:, 1] - cy
+    rb = box_sdf(np.c_[c_ * u + s_ * v, -s_ * u + c_ * v, Q[:, 2] - H / 2], np.array([L / 2, W / 2, H / 2]))
+    ib['robust'] = float(np.median(np.abs(rb)))
+    dc, ic = cylfit(P, n, d, f_scale=f_scale)
+    if ic['robust'] < 0.7 * ib['robust']:
+        return dc, dict(model='cylinder', box=db.tolist(), cyl=dc.tolist(), r_box=ib['robust'], r_cyl=ic['robust'],
+                        face_counts=ib.get('face_counts'))
+    return db, dict(model='box', box=db.tolist(), cyl=dc.tolist(), r_box=ib['robust'], r_cyl=ic['robust'],
+                    face_counts=ib.get('face_counts'))
+
+
+def refine_support_local(Xw, n, d, box_x, inner=0.015, outer=0.25, slab=0.004, max_tilt_deg=1.0):
+    """Re-fit the support plane from table points in an annulus around the fitted footprint.
+
+    Points within `inner` of the footprint are excluded (they include the bottoms of the
+    side faces, which bias the plane upward); a Tukey-weighted fit with a tilt cap keeps
+    sparse, one-sided table points from tilting the plane."""
+    cx, cy, a, L, W = box_x[:5]
+    Q = to_plane_coords(Xw, n, d)
+    c_, s_ = np.cos(a), np.sin(a)
+    u, v = Q[:, 0] - cx, Q[:, 1] - cy
+    q2 = np.abs(np.c_[c_ * u + s_ * v, -s_ * u + c_ * v]) - np.array([L / 2, W / 2])
+    dist2d = np.linalg.norm(np.maximum(q2, 0), axis=1) + np.minimum(q2.max(1), 0)
+    m = (dist2d > inner) & (dist2d < outer) & (np.abs(Q[:, 2]) < slab)
+    if m.sum() < 30:
+        return n, d, int(m.sum())
+    P = Xw[m]
+    w = np.ones(len(P))
+    n2, d2 = n.copy(), d
+    for _ in range(10):
+        c0 = (w[:, None] * P).sum(0) / w.sum()
+        A = (P - c0) * np.sqrt(w)[:, None]
+        nn = np.linalg.svd(A, full_matrices=False)[2][-1]
+        if nn @ n < 0:
+            nn = -nn
+        ang = np.degrees(np.arccos(np.clip(nn @ n, -1, 1)))
+        if ang > max_tilt_deg:   # cap the tilt: keep the prior normal, re-estimate the offset only
+            nn = n
+        dd = nn @ c0
+        r = P @ nn - dd
+        sc = 1.4826 * np.median(np.abs(r)) + 1e-5
+        t = r / (4.685 * sc)
+        w = np.where(np.abs(t) < 1, (1 - t ** 2) ** 2, 0.0) + 1e-6
+        n2, d2 = nn, dd
+    return n2, d2, int(m.sum())
+
+
 def measure_all(P, n, d, f_scale=0.002):
     out = {}
     out['extent'], _ = extent(P, n, d)

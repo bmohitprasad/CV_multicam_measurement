@@ -122,6 +122,39 @@ def box_quads(rng, centre, dims, yaw_deg, label, tex_fn, px_per_mm=3.0, bottom=T
     return quads
 
 
+def cylinder_quads(rng, centre, radius, height, label, px_per_mm=3.0, n_facets=128, plain=False):
+    """Vertical capped cylinder from planar facets + a disc-shaped top cap (bottom hidden)."""
+    c = np.asarray(centre, float)
+    circ = 2 * np.pi * radius
+    tw, th = max(16, int(circ * 1000 * px_per_mm)), max(8, int(height * 1000 * px_per_mm))
+    wrap = plain_texture(rng, th, tw, amp=4) if plain else printed_texture(rng, th, tw, density=1.0)
+    quads = []
+    ang = np.linspace(0, 2 * np.pi, n_facets + 1)
+    for k in range(n_facets):
+        a0, a1 = ang[k], ang[k + 1]
+        p0 = c + radius * np.array([np.cos(a0), np.sin(a0), 0])
+        p1 = c + radius * np.array([np.cos(a1), np.sin(a1), 0])
+        U, V = p1 - p0, np.array([0, 0, height])
+        x0, x1 = int(k * tw / n_facets), max(int((k + 1) * tw / n_facets), int(k * tw / n_facets) + 2)
+        tex = np.ascontiguousarray(wrap[::-1, x0:x1])
+        mid = 0.5 * (a0 + a1)
+        out = np.array([np.cos(mid), np.sin(mid), 0])
+        P0, U2, V2 = orient(p0, U, V, out)
+        if not np.allclose(P0, p0):
+            tex = np.ascontiguousarray(tex[:, ::-1])
+        quads.append(Quad(P0, U2, V2, tex, label=label, shade=shade_of(out)))
+    # top cap: square texture restricted to a disc polygon
+    s_ = 2 * radius
+    P0 = c + np.array([-radius, radius, height])
+    U, V = np.array([s_, 0, 0]), np.array([0, -s_, 0])     # visible normal V x U = +z
+    t = np.linspace(0, 2 * np.pi, n_facets, endpoint=False)
+    poly = np.c_[0.5 + 0.5 * np.cos(t), 0.5 - 0.5 * np.sin(t)]
+    cap_px = max(16, int(s_ * 1000 * px_per_mm))
+    cap = plain_texture(rng, cap_px, cap_px, amp=4) if plain else printed_texture(rng, cap_px, cap_px, density=1.0)
+    quads.append(Quad(P0, U, V, cap, label=label, shade=shade_of(np.array([0, 0, 1.0])), uv_poly=poly))
+    return quads
+
+
 @dataclass
 class ObjectSpec:
     name: str
@@ -130,6 +163,7 @@ class ObjectSpec:
     yaw_deg: float
     label: int
     texture: str = 'printed'   # printed | plain
+    shape: str = 'box'         # box | cylinder (dims = (D, D, H))
 
     def corners(self):
         L, W, H = self.dims
@@ -204,7 +238,11 @@ def build_room(rng, objects, table=True, floor_markers=True, table_marker=None, 
         o.centre = (o.centre[0], o.centre[1], z0 if o.centre[2] is None else o.centre[2])
         tex_fn = (lambda r, h, w: plain_texture(r, h, w, amp=4)) if (plain_objects or o.texture == 'plain') \
             else (lambda r, h, w: printed_texture(r, h, w, density=1.0))
-        q += box_quads(rng, o.centre, o.dims, o.yaw_deg, o.label, tex_fn, px_per_mm=px_per_mm_obj)
+        if o.shape == 'cylinder':
+            q += cylinder_quads(rng, o.centre, o.dims[0] / 2, o.dims[2], o.label, px_per_mm=px_per_mm_obj,
+                                plain=(plain_objects or o.texture == 'plain'))
+        else:
+            q += box_quads(rng, o.centre, o.dims, o.yaw_deg, o.label, tex_fn, px_per_mm=px_per_mm_obj)
         room.objects.append(o)
     return room
 

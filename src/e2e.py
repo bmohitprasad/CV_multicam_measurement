@@ -28,10 +28,11 @@ from geometry import (umeyama_robust, look_at, centre, invert, umeyama, apply_si
 from render import Renderer, Camera, SensorModel, StaticCamera
 from scene import (ObjectSpec, build_room, cctv_camera, phone_intrinsics, handheld_trajectory, TrackerCube,
                    ARUCO_DICT)
-from measure import boxfit, trimmed, extent, segment_object, support_plane
+from measure import boxfit, trimmed, extent, segment_object, support_plane, fit_primitive, refine_support_local
 from ba2 import BA
 
 SIZES = {'small': (0.12, 0.08, 0.06), 'medium': (0.30, 0.20, 0.15), 'large': (0.50, 0.35, 0.30)}
+CYL = {'small': (0.07, 0.07, 0.10), 'medium': (0.16, 0.16, 0.22), 'large': (0.30, 0.30, 0.40)}
 
 
 @dataclass
@@ -54,6 +55,7 @@ class E2EConfig:
     refine: str = 'apriltag'           # ArUco corner refinement used for the CCTV cube / markers
     arc: tuple = (300, 360)            # hand-held orbit coverage (deg)
     free_space: bool = True            # use seen table points to bound unseen faces
+    shape: str = 'box'                 # box | cylinder
     imu_sigma: float = 0.01
     ss: int = 2
 
@@ -82,10 +84,14 @@ def detect_markers(img, det=None):
 # ----------------------------------------------------------------------------
 def build_scenario(cfg: E2EConfig, seed: int, workdir: str):
     rng = np.random.default_rng(seed)
-    dims = np.array(SIZES[cfg.size]) * rng.uniform(0.9, 1.1, 3)
+    if cfg.shape == 'cylinder':
+        dd = np.array(CYL[cfg.size]) * rng.uniform(0.9, 1.1, 3)
+        dims = np.array([dd[0], dd[0], dd[2]])
+    else:
+        dims = np.array(SIZES[cfg.size]) * rng.uniform(0.9, 1.1, 3)
     yaw = rng.uniform(0, 90)
     target = ObjectSpec('target', tuple(dims), (2.45 + rng.uniform(-0.1, 0.1), 2.0 + rng.uniform(-0.1, 0.1), None),
-                        yaw, 1, texture=cfg.texture)
+                        yaw, 1, texture=cfg.texture, shape=cfg.shape)
     # a distractor object on the table, away from the target
     distr = ObjectSpec('distractor', (0.15, 0.10, 0.22), (2.95, 2.25, None), rng.uniform(0, 90), 2)
     mk = None
@@ -173,8 +179,9 @@ def calibrate_cctv(meta, f_err=0.0, refine='apriltag'):
 
 def run_colmap(workdir, meta, self_calib=False, phone_f_err=0.0, threads=8):
     import pycolmap
-    db = os.path.join(workdir, 'db.db')
-    out = os.path.join(workdir, 'sparse')
+    tag = f"{'self' if self_calib else 'fixed'}_{phone_f_err:g}"
+    db = os.path.join(workdir, f'db_{tag}.db')
+    out = os.path.join(workdir, f'sparse_run_{tag}')
     for p in (db,):
         if os.path.exists(p):
             os.remove(p)
@@ -305,8 +312,18 @@ def analyse(workdir, cfg: E2EConfig, seed: int, rec=None):
             Qa = (Xw - n * dpl) @ n
             near_sup = (np.abs(Qa) < 0.002) & (np.linalg.norm(Xw[:, :2] - Po[:, :2].mean(0), axis=1) < 0.6)
             sup = Xw[near_sup]
+        out['boxfit_global'], info0 = boxfit(Po, n, dpl, f_scale=0.0015, support_pts=sup)
+        # second pass: local support plane from an annulus around the fitted footprint
+        n, dpl, nsup = refine_support_local(Xw, n, dpl, info0['x'])
+        res.setdefault('n_support_local', {})[tag] = nsup
+        if cfg.free_space:
+            Qa = (Xw - n * dpl) @ n
+            near_sup = (np.abs(Qa) < 0.002) & (np.linalg.norm(Xw[:, :2] - Po[:, :2].mean(0), axis=1) < 0.6)
+            sup = Xw[near_sup]
         out['boxfit'], info = boxfit(Po, n, dpl, f_scale=0.0015, support_pts=sup)
         res.setdefault('face_counts', {})[tag] = info['face_counts']
+        out['primitive'], pinfo = fit_primitive(Po, n, dpl, f_scale=0.0015, support_pts=sup)
+        res.setdefault('model', {})[tag] = pinfo['model']
         res.setdefault('n_obj_pts', {})[tag] = int(len(idx))
         res.setdefault('fit_rms_mm', {})[tag] = info['rms'] * 1000
         return {k: (v - gt_sorted).tolist() for k, v in out.items()}
@@ -422,7 +439,7 @@ def analyse(workdir, cfg: E2EConfig, seed: int, rec=None):
 
 
 def run_one(cfg: E2EConfig, seed: int, root: str, rerender=False):
-    wd = os.path.join(root, f'{cfg.size}_{seed}')
+    wd = os.path.join(root, f'{cfg.size}_{seed}' if cfg.shape == 'box' else f'{cfg.shape}_{cfg.size}_{seed}')
     if rerender or not os.path.exists(os.path.join(wd, 'meta.json')):
         shutil.rmtree(wd, ignore_errors=True)
         render_all(cfg, seed, wd)
