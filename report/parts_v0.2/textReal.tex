@@ -1,0 +1,18 @@
+To move to hardware, the simulation pipeline was refactored into \url{src/real_pipeline.py}, which reads a capture folder:
+\begin{itemize}[nosep]
+\item phone frames and CCTV frames, each with a timestamp file;
+\item one static CCTV frame;
+\item intrinsics files (CCTV required; phone optional);
+\item a \texttt{survey.json} with the floor-marker corners, the \emph{caliper-measured} sizes of the five cube markers, the hand--eye offset, and one CCTV pixel on the target.
+\end{itemize}
+It differs from the simulation pipeline in three ways:
+\begin{enumerate}[nosep]
+\item phone and CCTV frames are paired by nearest timestamp (with an optional offset; pairs further apart than 20\,ms are dropped);
+\item the phone's focal length and distortion are \textbf{self-calibrated} by COLMAP by default (B7 showed this matches a perfect calibration);
+\item the object ROI is found by \textbf{ray picking}: the first reconstructed surface within 2\,cm of the CCTV ray through the clicked pixel, which works whether the object stands on the floor or on a table.
+\end{enumerate}
+It outputs dimensions from both fusion methods, the selected primitive, and per-face point counts.
+
+\textbf{Verification.} Scene \texttt{medium\_1} was exported in exactly this format (\url{tools/export_synthetic_capture.py}): 50 phone JPEGs, 50 separately rendered 4K CCTV JPEGs with a 4\,ms clock offset, survey and calibration files, and no access to ground truth. The pipeline returned $301.11\times218.66\times139.27$\,mm for a $300.71\times218.02\times139.32$\,mm box ($+0.40$, $+0.64$, $-0.05$\,mm) with no manual step except the ROI pixel.
+
+\textbf{Tools for the first real experiment.} \url{tools/make_markers.py} prints the cube faces, floor markers, a table scale bar and a ChArUco board at exact physical size; \url{tools/calibrate_intrinsics.py} calibrates either camera from ChArUco images; \url{docs/REAL_CAPTURE_PROTOCOL.md} gives the equipment list, calibration steps, capture procedure and analysis plan. Every requirement is traced to a simulation finding.

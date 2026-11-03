@@ -1,0 +1,25 @@
+\textbf{Motivation.} In v0.1 the only catastrophic failure was the untextured box (about 130\,mm): SIFT found no points on it, so there was nothing to fit, and in two of four scenes the pipeline measured the textured neighbour instead. The scene around the object is still textured, though, so the phone poses and their metric frame (from the CCTV) are unaffected. What the object still provides is its \emph{outline} in every frame.
+
+\textbf{Method} (\texttt{src/silhouette.py}; theory notes, Part ``Objects without texture''):
+\begin{enumerate}[nosep]
+\item A target mask per phone frame. In practice this would come from a promptable segmentation model seeded by the CCTV ROI; here it is the renderer's sub-pixel coverage, optionally degraded.
+\item A sub-pixel signed distance map of each mask ($4\times$ up-sampled crop, two distance transforms).
+\item A coarse 1\,cm visual hull, used only for initialisation.
+\item A model-based fit: project the cuboid (or cylinder) on the support plane with the full lens model, take its convex outline, resample it to 160 points, and minimise the robust mask distance at those points over all frames, with metric poses from the joint BA. A second pass uses a local support plane.
+\end{enumerate}
+Three mask conditions: clean; per-frame random dilation or erosion within $\pm$1\,px (imprecise segmentation); a systematic +0.5\,px dilation (a segmentation model that is always slightly generous).
+
+\begin{table}[H]\centering\small
+\resizebox{\linewidth}{!}{\input{tables/B12_silhouette.tex}}
+\caption{Silhouette-based against feature-based dimensioning, MAE in mm, on the same Level-B scenes. ``features'': cuboid/primitive fit of SfM points with joint-BA scale (in brackets: scenes where it produced any measurement). Silhouette columns: voxel visual hull (1\,cm, extent), model-based fit with oracle poses and with joint-BA poses (MAE, worst single error), and joint BA with noisy ($\pm$1\,px) and biased (+0.5\,px) masks.}
+\label{tab:sil}
+\end{table}
+
+\textbf{Findings.}
+\begin{itemize}[nosep]
+\item \textbf{The untextured box is solved}: 0.25\,mm MAE and 0.54\,mm worst with joint-BA poses, against 127\,mm (and only 2 of 4 scenes measured at all) from features.
+\item \textbf{On textured objects silhouettes are as accurate as features}: 0.16--0.26\,mm on boxes and 0.22--0.33\,mm on cylinders; the worst single error over all 34 scenes is 0.82\,mm. The two cues have independent failure modes (texture versus segmentation), so they can check each other.
+\item \textbf{Random mask noise averages out} ($\pm$1\,px changes nothing). \textbf{Mask bias does not}: +0.5\,px adds 0.2--0.6\,mm, close to the predicted $2\beta Z/f\approx0.5$\,mm. The segmentation model's boundary bias must be measured and corrected, just like the marker corner bias.
+\item \textbf{A voxel visual hull is not a measurement}: 6--79\,mm too large, because a ring of oblique views never carves the region above the top face. The parametric model is what makes silhouettes precise.
+\item Cost: about 1\,min of CPU per method and scene in unoptimised Python; vectorising the hull projection would make it much faster.
+\end{itemize}

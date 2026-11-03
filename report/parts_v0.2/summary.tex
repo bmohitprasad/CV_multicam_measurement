@@ -1,0 +1,15 @@
+\textbf{The problem.} Measure the length, breadth and height of objects in a room to millimetre accuracy, using a fixed corner camera (CCTV) and a hand-held phone or webcam.
+
+\textbf{The central finding: the roles are the reverse of the original intuition.} The CCTV's pixel covers about 2\,mm (4K) to 4\,mm (1080p) of an object 3.6\,m away, and a single fixed view has no depth, so the CCTV cannot be the precise sensor. The phone, 5 times closer and moving all around the object, gives precise \emph{shape} but no \emph{scale}. The CCTV, calibrated in a metric room frame, supplies exactly what the phone lacks, scale and global frame, by tracking a small marker cube on the phone. Both are fused in one bundle adjustment.
+
+\textbf{What has been established (all in simulation).}
+\begin{itemize}[nosep]
+\item A complete pipeline (exact renderer, COLMAP SfM, ArUco cube tracking, a custom joint bundle adjustment, primitive and silhouette fitting) and a version for real captures, verified on an exported synthetic capture (+0.40, +0.64, $-0.05$\,mm).
+\item \textbf{End to end on rendered images, joint fusion measures every dimension of 18/18 boxes within 1\,mm} (MAE 0.19--0.33\,mm, worst 0.81\,mm) and cylinders at 0.20--0.26\,mm. The CCTV alone gives 1.2\,mm mean but 4.2\,mm p95 (15\% of trials within 1\,mm), two CCTVs 0.85\,mm, and phone IMU-like scale 0.9--3.7\,mm.
+\item \textbf{Untextured objects}, the one catastrophic failure of v0.1, are measured by model-based \textbf{silhouette fitting} with the fused metric poses: 0.25\,mm on plain boxes and 0.16--0.33\,mm on textured boxes and cylinders.
+\item \textbf{Joint bundle adjustment beats two-step alignment}: 3.5 times lower error in Level A, robust where two-step alignment collapses, and nearly insensitive to CCTV focal-length and rotation errors.
+\item \textbf{Systematic errors identified and explained}: ArUco corner bias (0.1--0.5\,px inward, about 1\% scale; fixed by edge refinement); the cube's physical size (a size error $\delta$ gives a scale error of exactly $\delta$); the phone's focal length (self-calibrate it); segmentation mask bias (+0.5\,px $\to$ about 0.5\,mm); rolling shutter (a growing positive bias, up to 1.3\,mm at 50\,ms readout).
+\item Capture requirements: a near-complete orbit ($\ge260^\circ$), a 4K CCTV mounted high, streams synchronised to about 10\,ms, and a robust model fit instead of extreme points (31\,mm against 0.26\,mm).
+\end{itemize}
+
+\textbf{What is not yet known.} Whether this holds on real hardware (lenses, exposure, specular or transparent surfaces, real segmentation), for free-form objects, and against learned feed-forward models. The capture protocol for the first real experiment is ready (Section~\ref{sec:real}).

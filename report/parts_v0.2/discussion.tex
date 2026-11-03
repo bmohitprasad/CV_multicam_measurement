@@ -1,0 +1,35 @@
+\subsection{Answer to the research questions}
+\textbf{RQ1 (how to fuse).} Track a rigid marker cube on the phone with the calibrated CCTV, and put the CCTV's raw cube-corner pixels into the phone's bundle adjustment through the hand--eye transform. Every unknown then lives in the CCTV's metric frame; the scale comes mostly from lateral (well-measured) directions; there are no per-frame pose ambiguities; and the result is robust to CCTV focal and rotation errors. Scale accuracy of 0.05\% (median) end to end is well inside the 0.3\% target.
+
+\textbf{RQ2 (what limits accuracy).} In order of importance:
+\begin{enumerate}[nosep]
+\item \textbf{coverage}: unseen faces cannot be measured;
+\item \textbf{texture}: no features means no surface for SfM, but silhouettes recover it (v0.2), provided the segmentation is unbiased;
+\item \textbf{marker corner bias}: about 1\% scale, solved with edge refinement;
+\item \textbf{physical size of the tracked target}: exact $\delta L$;
+\item \textbf{phone focal length}: $\delta L$ unless self-calibrated;
+\item \textbf{the estimator}: extreme points are useless at this level;
+\item \textbf{rolling shutter}: a positive bias of a few tenths of a millimetre at normal hand speed (v0.2).
+\end{enumerate}
+Pixel noise, motion blur, frame count and CCTV extrinsics are minor.
+
+\textbf{RQ3 (comparison).} A single CCTV is limited to about 1\,mm mean and 4\,mm worst case even in the ideal model, because its error is absolute and pixel-bound. Two CCTVs help little. Phone VIO scale is 1--3\% (3--10\,mm on large objects). A printed scale bar next to the object is as accurate as CCTV fusion when it is visible and accurately printed. Its weaknesses are that it must be placed beside every object, and it only gives size, not room coordinates.
+
+\subsection{So what does the CCTV add over a printed scale bar?}
+Being honest about this matters for the thesis claim. Both ultimately rely on a physical artefact of known size (the cube or the bar), and both reach about 0.3\,mm. The CCTV route adds:
+\begin{enumerate}[nosep]
+\item nothing to place next to each object, so any object anywhere in its view can be measured;
+\item room-frame coordinates of every object (the ``global coordinates'' of the original idea), plus object localisation and selection (the ROI);
+\item robustness to the phone's VIO failures and drift;
+\item an always-on reference that can track the phone continuously across the room;
+\item a natural route to online guidance (the CCTV can see where the user has not yet walked).
+\end{enumerate}
+The scale bar remains the simplest baseline and must appear in every comparison.
+
+\subsection{Recommended set-up (to test on real hardware)}
+\begin{itemize}[nosep]
+\item A 4K CCTV, preferably high or ceiling-mounted so the phone's orbit is across its line of sight; intrinsics from a checkerboard; extrinsics from surveyed floor markers.
+\item A rigid 100--150\,mm cube with AprilTag/ArUco faces on a phone clamp, its printed size measured to about 0.1\,mm; edge-based corner refinement; streams time-stamped to within about 10\,ms.
+\item A $\ge300^\circ$ orbit at 0.3--1.2\,m with at least 20 frames; COLMAP with phone focal self-calibration; joint BA; robust primitive fit with a local support plane; silhouette fit as a second, independent cue (and the only one for plain objects); per-face coverage check before reporting.
+\item The full protocol is in \texttt{docs/REAL\_CAPTURE\_PROTOCOL.md}; \texttt{src/real\_pipeline.py} processes such a capture.
+\end{itemize}

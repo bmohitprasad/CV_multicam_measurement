@@ -1,0 +1,9 @@
+Phone sensors read rows sequentially. The renderer was extended (\texttt{render\_rolling\_shutter}) to expose each of 72 row bands with the pose interpolated (slerp) to that band's time, for readout times of 25 and 50\,ms with frames 0.5\,s apart along the orbit. The same four medium scenes as the global-shutter baseline were rendered, with identical seeds, trajectories and objects. COLMAP and the bundle adjustment still assume a global shutter.
+
+\begin{table}[H]\centering\small
+\resizebox{\linewidth}{!}{\input{tables/B13_rolling.tex}}
+\caption{Rolling shutter: MAE in mm on four paired medium-box scenes; last two columns: worst single error and mean signed error of joint-BA fusion.}
+\label{tab:rs}
+\end{table}
+
+\textbf{Findings.} At these motion rates (about $12^\circ$/s, 8--15\,px skew top to bottom), feature-based fusion stays sub-millimetre on average, but it acquires a growing \textbf{positive bias}: the mean signed error is +0.17, +0.32 and +0.46\,mm and the worst error 0.70, 0.74 and 1.33\,mm at 0, 25 and 50\,ms. The global-shutter model can only explain the shear by distorting the structure. The \textbf{printed marker} (scale taken next to the object, so it shares the distortion) and the \textbf{silhouette fit} (0.25--0.29\,mm) are not measurably affected in these four scenes. Rolling shutter is therefore a second-order error at this motion, but it is a bias, so it will matter for larger objects and faster hands. The remedies are rolling-shutter BA (six extra unknowns per frame) or slower motion.

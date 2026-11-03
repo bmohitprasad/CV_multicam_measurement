@@ -367,3 +367,67 @@ if __name__ == '__main__':
     fig_renders()
     print('figures:', sorted(os.listdir(FIG)))
     print('tables:', sorted(os.listdir(TAB)))
+
+
+# ----------------------------------------------------------------------------- v0.2 additions
+def S_err(runs, key, variant, size=None):
+    E = [np.array(r[key]['err'][variant]) * 1000 for r in runs
+         if r.get(key) and variant in r[key]['err'] and (size is None or r.get('size') == size)]
+    return np.array(E)
+
+
+def tables_v02():
+    groups = [('B12_sil_lowtex', 'Low-texture box (medium)', None, 'boxfit'),
+              ('B12_sil_main', 'Textured boxes, small', 'small', 'boxfit'),
+              ('B12_sil_main', 'Textured boxes, medium', 'medium', 'boxfit'),
+              ('B12_sil_main', 'Textured boxes, large', 'large', 'boxfit'),
+              ('B12_sil_cyl', 'Cylinders, small', 'small', 'primitive'),
+              ('B12_sil_cyl', 'Cylinders, medium', 'medium', 'primitive'),
+              ('B12_sil_cyl', 'Cylinders, large', 'large', 'primitive')]
+    rows = []
+    for g, lab, size, est in groups:
+        runs = [r for r in loadB(g) if 'fail' not in r and (size is None or r.get('size') == size)]
+        if not runs:
+            continue
+        feat = B_err(runs, 'fuse_jointba', est=est)
+        nfeat = f"{len(feat)}/{len(runs)}"
+        cells = [fmt(mae(feat)) + (f" ({nfeat})" if len(feat) < len(runs) else ''),
+                 fmt(mae(S_err(runs, 'sil_jointba', 'visual_hull_1cm')), 1),
+                 fmt(mae(S_err(runs, 'sil_oracle', 'clean'))),
+                 fmt(mae(S_err(runs, 'sil_jointba', 'clean'))),
+                 fmt(np.abs(S_err(runs, 'sil_jointba', 'clean')).max() if len(S_err(runs, 'sil_jointba', 'clean')) else np.nan),
+                 fmt(mae(S_err(runs, 'sil_jointba', 'noise1px'))),
+                 fmt(mae(S_err(runs, 'sil_jointba', 'bias+0.5px')))]
+        rows.append(f"{tex(lab)} & {len(runs)} & " + ' & '.join(cells) + '\\\\\n')
+    if rows:
+        with open(os.path.join(TAB, 'B12_silhouette.tex'), 'w') as f:
+            f.write('\\begin{tabular}{@{}lrrrrrrrr@{}}\\toprule\n'
+                    ' & & features & \\multicolumn{6}{c}{silhouettes}\\\\\\cmidrule(lr){3-3}\\cmidrule(l){4-9}\n'
+                    'Objects & scenes & joint BA & voxel hull & oracle & joint BA & worst & $\\pm$1\\,px & +0.5\\,px\\\\\\midrule\n')
+            f.writelines(rows)
+            f.write('\\bottomrule\\end{tabular}\n')
+    # rolling shutter
+    rs = [('B1_main', 'global shutter (0 ms)'), ('B13_rs25', '25 ms readout'), ('B13_rs50', '50 ms readout')]
+    lines = []
+    for g, lab in rs:
+        runs = [r for r in loadB(g) if 'fail' not in r and r.get('size', 'medium') == 'medium']
+        if g == 'B1_main':
+            runs = runs[:4]
+        if not runs:
+            continue
+        sil = S_err(runs, 'sil_jointba', 'clean')
+        cells = [fmt(mae(B_err(runs, m))) for m in ['hand_oracle', 'hand_marker', 'fuse_umeyama', 'fuse_jointba']]
+        cells.append(fmt(mae(sil)) if len(sil) else '--')
+        worst = np.abs(B_err(runs, 'fuse_jointba')).max() if len(B_err(runs, 'fuse_jointba')) else np.nan
+        bias = B_err(runs, 'fuse_jointba').mean() if len(B_err(runs, 'fuse_jointba')) else np.nan
+        lines.append(f"{lab} & {len(runs)} & " + ' & '.join(cells) + f" & {fmt(worst)} & {bias:+.2f}\\\\\n")
+    if lines:
+        with open(os.path.join(TAB, 'B13_rolling.tex'), 'w') as f:
+            f.write('\\begin{tabular}{@{}lrrrrrrrr@{}}\\toprule\nShutter & scenes & oracle & marker & Umeyama & joint BA & silhouette & worst (JBA) & mean signed (JBA)\\\\\\midrule\n')
+            f.writelines(lines)
+            f.write('\\bottomrule\\end{tabular}\n')
+
+
+if __name__ == '__main__':
+    tables_v02()
+    print('v0.2 tables written')

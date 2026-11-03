@@ -1,0 +1,7 @@
+\textbf{Findings (A3).}
+\begin{itemize}[nosep]
+\item \textbf{Cube corner noise and size.} Joint BA error grows linearly with corner noise (0.02, 0.05, 0.10, 0.20\,mm for 0.1--1\,px) and falls with cube size. \textbf{Two-step Umeyama collapses} at 1\,px noise or with a 50\,mm cube (40--43\,mm mean error): single-face PnP poses then flip between the two planar solutions so often that robust rejection fails. Joint BA never forms per-frame poses, so it does not suffer from the ambiguity.
+\item \textbf{Cube print size is the dominant systematic error.} A size error $\delta$ produces a scale error of exactly $\delta$ for both methods (0.25\% $\to$ 0.5\,mm, 1\% $\to$ 2.0\,mm), because it scales the whole tracked trajectory about the CCTV centre, which is a pure similarity (theory notes, Part V). The cube must be measured to about 0.1\,mm.
+\item \textbf{Hand--eye offset}: 1\,mm $\to$ 0.13\,mm, 3\,mm $\to$ 0.41\,mm. Tolerable, given a rigid 3-D-printed mount.
+\item \textbf{Synchronisation}: a 10\,ms offset is negligible. At 66\,ms (two frames at 30\,fps), joint BA degrades to 0.35\,mm while Umeyama stays at 0.27\,mm. The lag is tangential to the orbit, which leaves the Umeyama scale unchanged to first order, but the joint BA trusts every cube pixel and absorbs the systematic lag. A real system should timestamp both streams to within about 10\,ms.
+\end{itemize}

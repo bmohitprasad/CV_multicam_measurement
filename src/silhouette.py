@@ -116,7 +116,7 @@ class SilhouetteFitter:
             X = box_surface_samples(theta, self.frame) if shape == 'box' else cyl_surface_samples(theta, self.frame)
             uv, z = project(X, cam['K'], cam['R'], cam['t'], cam['dist'])
             if (z <= 0.05).any():
-                out.append(np.zeros(self.K_out))
+                out.append(np.full(self.K_out, 50.0))   # penalise, never reward, impossible shapes
                 continue
             hull = cv2.convexHull(uv.astype(np.float32)).reshape(-1, 2).astype(np.float64)
             pts = _resample_closed(hull, self.K_out)
@@ -124,10 +124,16 @@ class SilhouetteFitter:
         return np.concatenate(out)
 
     def fit(self, theta0, shape='box', f_scale=1.0):
-        sol = least_squares(lambda th: self.residuals(th, shape), np.asarray(theta0, float), loss='soft_l1',
+        if shape == 'box':
+            lb = [-np.inf, -np.inf, -np.inf, 0.005, 0.005, 0.005]
+            ub = [np.inf, np.inf, np.inf, 3.0, 3.0, 3.0]
+        else:
+            lb, ub = [-np.inf, -np.inf, 0.003, 0.005], [np.inf, np.inf, 1.5, 3.0]
+        th0 = np.clip(np.asarray(theta0, float), np.array(lb) + 1e-6, np.array(ub) - 1e-6)
+        sol = least_squares(lambda th: self.residuals(th, shape), th0, loss='soft_l1', bounds=(lb, ub),
                             f_scale=3 * f_scale, x_scale='jac', diff_step=1e-4)
         sol = least_squares(lambda th: self.residuals(th, shape), sol.x, loss='soft_l1', f_scale=f_scale,
-                            x_scale='jac', diff_step=1e-5)
+                            bounds=(lb, ub), x_scale='jac', diff_step=1e-5)
         r = self.residuals(sol.x, shape)
         th = sol.x
         if shape == 'box':
@@ -157,7 +163,7 @@ def visual_hull_init(cams, covers, n, d, roi, half=0.4, hmax=0.6, step=0.01, fra
         ui = np.round(uv[inimg]).astype(int)
         seen[inimg] += 1
         votes[np.where(inimg)[0]] += cov[ui[:, 1], ui[:, 0]] >= 128
-    occ = (seen >= 5) & (votes >= frac * seen)
+    occ = (seen >= max(5, 0.5 * len(cams))) & (votes >= frac * seen)
     return Xw[occ], G[occ]
 
 
