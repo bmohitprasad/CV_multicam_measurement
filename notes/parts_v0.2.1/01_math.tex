@@ -1,0 +1,362 @@
+%=====================================================================
+\part{The mathematical toolkit}
+%=====================================================================
+
+\chapter{Numbers, units and what ``accurate'' means}
+\label{ch:accuracy}
+
+\section{Units and scale of the problem}
+We measure lengths in metres (m) and millimetres (mm): $1\,\text{m}=1000\,\text{mm}$. Our objects are 6\,cm to 60\,cm long (60--600\,mm). The room is 5\,m $\times$ 4\,m. So the precision we want (about 0.3\,mm) is roughly \emph{one part in 10\,000} of the room. That ratio is already a warning: whatever tells us positions in the room must be extremely good, or the object must be measured some other way.
+
+Images are measured in \textbf{pixels} (px). A pixel is one tiny square of the camera sensor. Most of the notes are about turning a pixel measurement into a millimetre measurement and keeping track of how errors grow on the way.
+
+\section{Accuracy, precision, resolution}
+These three words are often mixed up; reviewers will notice.
+\begin{definition}
+\textbf{Resolution} is the smallest step an instrument can display (a ruler's 1\,mm ticks; a camera's pixel).
+\textbf{Precision} is how close repeated measurements are to \emph{each other} (their spread).
+\textbf{Accuracy} (or \textbf{trueness}) is how close the measurements are to the \emph{true value} on average.
+\end{definition}
+
+\begin{center}
+\begin{tikzpicture}[scale=0.85]
+\foreach \x/\t/\pts in {0/{precise, accurate}/{(0.05,0.08),(-0.07,0.02),(0.03,-0.06),(-0.02,-0.04),(0.06,-0.01)},
+                       4/{precise, not accurate}/{(0.75,0.62),(0.68,0.7),(0.8,0.67),(0.72,0.58),(0.77,0.73)},
+                       8/{not precise, accurate}/{(0.5,0.3),(-0.45,0.4),(0.1,-0.6),(-0.3,-0.35),(0.2,0.55)},
+                       12/{neither}/{(0.9,0.2),(0.2,0.9),(1.0,0.8),(0.4,0.3),(0.7,1.05)}}{
+  \begin{scope}[xshift=\x cm]
+  \foreach \r in {1.3,0.9,0.5}{\draw[gray] (0,0) circle (\r);}
+  \fill[red!60] (0,0) circle (0.12);
+  \foreach \p in \pts {\fill[blue] \p circle (0.07);}
+  \node[below,font=\small] at (0,-1.4) {\t};
+  \end{scope}}
+\end{tikzpicture}
+\end{center}
+
+A camera can have a 2\,mm \emph{resolution} on the object yet give a 0.2\,mm \emph{precision} after averaging many measurements, and still be 3\,mm \emph{inaccurate} if, say, its focal length is wrong. We need all three to be good, and the second half of these notes is mostly about accuracy.
+
+\section{Absolute and relative error}
+If the true length is $L$ and we measure $\hat L$, the \textbf{error} is $e=\hat L-L$ (signed: positive means ``too long''). The \textbf{absolute error} is $|e|$ in mm. The \textbf{relative error} is $e/L$, usually in percent.
+
+\begin{example}
+True $L=300$\,mm, measured $\hat L=301.2$\,mm: error $+1.2$\,mm, relative error $1.2/300=0.4\%$. The same 0.4\% on a 50\,mm box is only 0.2\,mm.
+\end{example}
+
+Some error sources produce a fixed \emph{absolute} error regardless of size (a 0.3\,mm blur of an edge), others a fixed \emph{relative} error (a wrong scale factor of 0.4\% makes everything 0.4\% too long). This distinction recurs in Chapter~\ref{ch:syst}. A good accuracy statement has the form
+\begin{equation}
+\sigma_L=\sqrt{a^2+(bL)^2},
+\end{equation}
+where $a$ (mm) is the size-independent part and $b$ (a fraction) the size-proportional part. We combine them ``in quadrature'' (square root of sum of squares) because independent errors add that way (Chapter~\ref{ch:prob}).
+
+\section{Significant figures and honest reporting}
+Report as many digits as the uncertainty justifies. ``0.2537\,mm'' from 18 trials is false precision; ``0.25\,mm'' is honest. When a number is an average over $n$ trials, its own uncertainty is about $\mathrm{SD}/\sqrt n$ (Chapter~\ref{ch:prob}), and that decides the digits.
+
+\begin{exercise}
+\begin{enumerate}[nosep]
+\item A 600\,mm box is measured as 601.5\,mm. What is the relative error?
+\item A scale error of 0.25\% is present. What error does it give on a 120\,mm box and on a 500\,mm box?
+\end{enumerate}
+\answer{(1) $1.5/600=0.25\%$. (2) $0.3$\,mm and $1.25$\,mm: a relative error hurts big objects most.}
+\end{exercise}
+
+\begin{takeaways}
+Precision is spread, accuracy is closeness to truth, resolution is the step size. Errors are either absolute (mm) or relative (\%); millimetre accuracy on a 300\,mm object needs relative errors below about 0.3\%.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Vectors and coordinate frames}
+\label{ch:vectors}
+
+\begin{beginner}
+A \textbf{vector} is a list of numbers that together describe something with a direction and a size, like ``2\,m east, 1\,m north, 0.5\,m up'': $\bm a=(2,1,0.5)^\top$. The little $\top$ (``transpose'') just means we write it as a column. A \textbf{point} is a location; the vector from the origin to it gives its coordinates.
+\end{beginner}
+
+\section{Operations}
+For $\bm a=(a_1,a_2,a_3)^\top$ and $\bm b=(b_1,b_2,b_3)^\top$:
+\begin{itemize}
+\item \textbf{Addition} $\bm a+\bm b=(a_1+b_1,a_2+b_2,a_3+b_3)^\top$: walk $\bm a$ then $\bm b$.
+\item \textbf{Scaling} $\lambda\bm a=(\lambda a_1,\lambda a_2,\lambda a_3)^\top$: same direction, $\lambda$ times as long.
+\item \textbf{Length (norm)} $\|\bm a\|=\sqrt{a_1^2+a_2^2+a_3^2}$ (Pythagoras in 3-D). The distance between two points is $\|\bm a-\bm b\|$.
+\item \textbf{Unit vector} $\hat{\bm a}=\bm a/\|\bm a\|$ has length 1 and keeps only the direction.
+\end{itemize}
+
+\section{The dot product}
+\begin{equation}
+\bm a\cdot\bm b=\bm a^\top\bm b=a_1b_1+a_2b_2+a_3b_3=\|\bm a\|\,\|\bm b\|\cos\theta,
+\end{equation}
+where $\theta$ is the angle between them. Three uses we need constantly:
+\begin{enumerate}[nosep]
+\item \textbf{Angle:} $\cos\theta=\bm a^\top\bm b/(\|\bm a\|\|\bm b\|)$.
+\item \textbf{Perpendicular test:} $\bm a^\top\bm b=0$ exactly when they are at $90^\circ$.
+\item \textbf{Component along a direction:} for a unit vector $\bm n$, the number $\bm n^\top\bm a$ is how far $\bm a$ goes along $\bm n$. The remaining part $\bm a-(\bm n^\top\bm a)\bm n$ is perpendicular to $\bm n$.
+\end{enumerate}
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth,scale=1.1]
+\draw[->,thick] (0,0) -- (4,0) node[right]{$\bm n$ (unit direction)};
+\draw[->,thick,blue] (0,0) -- (3,2) node[above]{$\bm a$};
+\draw[dashed] (3,2) -- (3,0);
+\draw[->,very thick,red] (0,0) -- (3,0);
+\node[below,red] at (1.5,0) {$(\bm n^\top\bm a)\,\bm n$};
+\draw (2.8,0) -- (2.8,0.2) -- (3,0.2);
+\node[right,font=\small] at (3.05,1) {perpendicular part};
+\end{tikzpicture}
+\end{center}
+
+\begin{intuition}
+This decomposition is everywhere in the project. An error vector of a measured 3-D point splits into a part \emph{along} the camera's line of sight (badly measured) and a part \emph{across} it (well measured). Which part matters depends on the direction we care about, which we get with a dot product.
+\end{intuition}
+
+\section{The cross product}
+\begin{equation}
+\bm a\times\bm b=\begin{pmatrix}a_2b_3-a_3b_2\\a_3b_1-a_1b_3\\a_1b_2-a_2b_1\end{pmatrix}.
+\end{equation}
+It is perpendicular to both $\bm a$ and $\bm b$, its length is $\|\bm a\|\|\bm b\|\sin\theta$ (the area of the parallelogram they span), and its direction follows the \textbf{right-hand rule}: curl the fingers of your right hand from $\bm a$ to $\bm b$, and your thumb points along $\bm a\times\bm b$. Note $\bm b\times\bm a=-\bm a\times\bm b$.
+
+Uses: the \textbf{normal} of a plane through three points $\bm p_1,\bm p_2,\bm p_3$ is $(\bm p_2-\bm p_1)\times(\bm p_3-\bm p_1)$; the facing direction of a rendered surface (Chapter~\ref{ch:sim}) is a cross product, and getting its order wrong mirrors the texture.
+
+The cross product with a fixed $\bm a$ is a linear operation, so it can be written as a matrix, the \textbf{skew-symmetric matrix} of $\bm a$:
+\begin{equation}
+[\bm a]_\times=\begin{pmatrix}0&-a_3&a_2\\a_3&0&-a_1\\-a_2&a_1&0\end{pmatrix},\qquad [\bm a]_\times\bm b=\bm a\times\bm b .
+\end{equation}
+We will use it to differentiate rotations (Chapter~\ref{ch:rotations}).
+
+\section{Lines and planes}
+A \textbf{line} (or ray) through point $\bm C$ with direction $\bm r$ is the set $\bm X(\mu)=\bm C+\mu\bm r$; for a ray, $\mu\ge0$. A camera pixel defines exactly such a ray.
+
+A \textbf{plane} with unit normal $\bm n$ at signed distance $d$ from the origin is the set of points with $\bm n^\top\bm X=d$. The signed distance of any point $\bm P$ to the plane is $\bm n^\top\bm P-d$: positive on the side $\bm n$ points to. Our table top is a plane with $\bm n\approx(0,0,1)$ and $d\approx0.75$\,m.
+
+\textbf{Ray--plane intersection.} Substitute the ray into the plane: $\bm n^\top(\bm C+\mu\bm r)=d$, so
+\begin{equation}
+\mu=\frac{d-\bm n^\top\bm C}{\bm n^\top\bm r},\qquad \bm X=\bm C+\mu\bm r .
+\label{eq:rayplane}
+\end{equation}
+If $\bm n^\top\bm r\approx0$ the ray is parallel to the plane and the intersection is ill-defined: small errors in $\bm r$ move $\bm X$ a lot. This ``grazing angle'' effect explains why a low-mounted CCTV measures footprints poorly (Chapter~\ref{ch:onecam}).
+
+\section{Coordinate frames}
+A \textbf{coordinate frame} is an origin plus three perpendicular unit axes. The same physical point has different coordinates in different frames. We use:
+\begin{itemize}[nosep]
+\item the \textbf{world} (room) frame: metres, origin on the floor in a corner, $z$ up;
+\item each \textbf{camera} frame: origin at the camera's centre of projection, $x$ to the right in the image, $y$ \emph{down} in the image, $z$ forward along the viewing direction (the OpenCV convention);
+\item the \textbf{cube} frame, fixed to the marker cube on the phone;
+\item the \textbf{object} (box) frame, aligned with the box's edges, used for fitting.
+\end{itemize}
+Going from one frame to another is a rotation followed by a translation (Chapter~\ref{ch:rotations}).
+
+\begin{exercise}
+\begin{enumerate}[nosep]
+\item Find the angle between $(1,0,0)$ and $(1,1,0)$.
+\item A ray starts at $\bm C=(0,0,2.6)$ (a CCTV 2.6\,m up) with direction $\bm r=(0.8,0.6,-0.5)$. Where does it hit the table top $z=0.75$?
+\end{enumerate}
+\answer{(1) $\cos\theta=1/\sqrt2$, so $45^\circ$. (2) $\bm n=(0,0,1)$, $d=0.75$: $\mu=(0.75-2.6)/(-0.5)=3.7$, so $\bm X=(2.96,2.22,0.75)$.}
+\end{exercise}
+
+\begin{takeaways}
+Dot products give angles and components along a direction; cross products give normals and are written as skew matrices. A pixel is a ray; a table is a plane; their intersection is Equation~\eqref{eq:rayplane}, which becomes unstable at grazing angles.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Matrices and linear systems}
+\label{ch:matrices}
+
+\begin{beginner}
+A \textbf{matrix} is a rectangular table of numbers. Multiplying a matrix by a vector produces a new vector: each output entry is the dot product of one \emph{row} of the matrix with the input vector. A matrix therefore \emph{is} a transformation: it can rotate, stretch, project or mix coordinates.
+\end{beginner}
+
+\section{Matrix--vector and matrix--matrix products}
+For an $m\times n$ matrix $A$ and an $n$-vector $\bm x$, $(A\bm x)_i=\sum_jA_{ij}x_j$. The product of two matrices $AB$ means ``apply $B$ first, then $A$''. In general $AB\neq BA$: order matters (rotate-then-move is not move-then-rotate).
+
+The \textbf{identity} $I$ leaves vectors unchanged. The \textbf{transpose} $A^\top$ swaps rows and columns, with $(AB)^\top=B^\top A^\top$. The \textbf{inverse} $A^{-1}$ (square matrices only, when it exists) undoes $A$: $A^{-1}A=I$.
+
+\section{Determinant}
+The determinant $\det A$ of a square matrix is the factor by which $A$ scales volumes. $\det A=0$ means $A$ squashes space onto a plane or line (it loses information and has no inverse). A negative determinant means $A$ includes a mirror reflection. Rotations have $\det=+1$; this is how the Umeyama algorithm (Chapter~\ref{ch:scale}) avoids returning a mirror image.
+
+\section{Orthogonal matrices}
+A square matrix $Q$ with $Q^\top Q=I$ is \textbf{orthogonal}: its columns are perpendicular unit vectors, it preserves lengths and angles, and $Q^{-1}=Q^\top$ (inverting is free). Rotations are orthogonal with $\det=+1$.
+
+\section{Solving linear systems}
+Many problems reduce to $A\bm x=\bm b$. If $A$ is square and invertible, $\bm x=A^{-1}\bm b$ (in practice solved by elimination, never by forming the inverse). Usually we have \emph{more equations than unknowns} (many noisy measurements), and no $\bm x$ satisfies all of them exactly.
+
+\subsection{Least squares}
+\label{sec:linls}
+Choose $\bm x$ to minimise the sum of squared mismatches $\|A\bm x-\bm b\|^2$. Setting the derivative to zero (Chapter~\ref{ch:calculus}) gives the \textbf{normal equations}
+\begin{equation}
+A^\top A\,\bm x=A^\top\bm b .
+\label{eq:normal}
+\end{equation}
+
+\begin{example}[Fitting a line]
+Fit $y=mx+c$ to points $(0,1.1),(1,2.9),(2,5.2)$. Unknowns $\bm x=(m,c)$; each point gives a row $(x_i,\ 1)$ of $A$ and an entry $y_i$ of $\bm b$:
+\[
+A=\begin{pmatrix}0&1\\1&1\\2&1\end{pmatrix},\ \bm b=\begin{pmatrix}1.1\\2.9\\5.2\end{pmatrix},\
+A^\top A=\begin{pmatrix}5&3\\3&3\end{pmatrix},\ A^\top\bm b=\begin{pmatrix}13.3\\9.2\end{pmatrix}.
+\]
+Solving gives $m=2.05$, $c=1.0167$. Every fit in the project (planes, boxes, cameras) is a bigger, non-linear version of this.
+\end{example}
+
+\section{Eigenvalues and the singular value decomposition}
+An \textbf{eigenvector} $\bm v$ of a square $A$ is a direction that $A$ only stretches: $A\bm v=\lambda\bm v$, with \textbf{eigenvalue} $\lambda$. For a symmetric matrix (like a covariance matrix or $A^\top A$), the eigenvectors are perpendicular and the eigenvalues are real; they are the axes and squared radii of the matrix's ``ellipsoid''.
+
+Every matrix, of any shape, has a \textbf{singular value decomposition} (SVD):
+\begin{equation}
+A=U\Sigma V^\top,
+\end{equation}
+with $U,V$ orthogonal and $\Sigma$ diagonal with non-negative \textbf{singular values} $\sigma_1\ge\sigma_2\ge\dots$. Read right to left: rotate ($V^\top$), stretch along the axes ($\Sigma$), rotate again ($U$).
+
+\begin{intuition}
+The SVD tells you which input directions $A$ amplifies and which it nearly kills. A tiny singular value means some direction is almost invisible in the measurements: that unknown is poorly determined. In bundle adjustment, the ``scale'' direction has a singular value of exactly zero: images contain no information about it (Chapter~\ref{ch:sfm}).
+\end{intuition}
+
+Three uses in the project:
+\begin{enumerate}[nosep]
+\item \textbf{Homogeneous least squares.} To solve $A\bm x=\bm 0$ with $\|\bm x\|=1$ (triangulation, plane fitting, homographies), take the last column of $V$: the direction $A$ shrinks the most.
+\item \textbf{Plane fitting.} For points with centroid $\bar{\bm p}$, the SVD of the stacked centred points gives the normal as the direction of least spread (Chapter~\ref{ch:dims}).
+\item \textbf{Best rotation.} The rotation that best aligns two point sets comes from the SVD of their cross-covariance (Procrustes/Umeyama, Chapter~\ref{ch:scale}).
+\end{enumerate}
+
+\section{Condition number}
+The ratio $\kappa=\sigma_{\max}/\sigma_{\min}$ is the \textbf{condition number}. It bounds how much relative error in the data can be amplified in the solution. Bundle adjustment problems are badly conditioned (some directions are measured 1000 times better than others), which is why we needed an exact solver rather than an approximate iterative one (Chapter~\ref{ch:ba}).
+
+\section{Homogeneous coordinates}
+Write a 2-D point $(u,v)$ as $(u,v,1)$, and agree that $(\lambda u,\lambda v,\lambda)$ means the same point for any $\lambda\neq0$. To get back, divide by the last entry. This trick turns the perspective division of a camera into a matrix product (Chapter~\ref{ch:pinhole}) and turns a 3-D rigid motion into a single $4\times4$ matrix:
+\begin{equation}
+\begin{pmatrix}\bm X_c\\1\end{pmatrix}=\begin{pmatrix}R&\bm t\\\bm 0^\top&1\end{pmatrix}\begin{pmatrix}\bm X\\1\end{pmatrix}.
+\end{equation}
+MapAnything (Chapter~\ref{ch:learned}) outputs camera poses as exactly such $4\times4$ matrices.
+
+\begin{exercise}
+\begin{enumerate}[nosep]
+\item Is $\begin{pmatrix}0&-1\\1&0\end{pmatrix}$ orthogonal? What does it do?
+\item Why does least squares use $A^\top A$, a square matrix, even when $A$ is tall?
+\end{enumerate}
+\answer{(1) Yes: its columns $(0,1)$ and $(-1,0)$ are perpendicular unit vectors and $\det=1$. It rotates by $90^\circ$ anticlockwise. (2) Minimising $\|A\bm x-\bm b\|^2$ sets its gradient $2A^\top(A\bm x-\bm b)$ to zero; that gives one equation per unknown, a square system.}
+\end{exercise}
+
+\begin{takeaways}
+Matrices are transformations. Least squares solves over-determined systems via $A^\top A\bm x=A^\top\bm b$. The SVD reveals which directions are well or poorly measured; it also solves homogeneous systems, fits planes and finds best-fitting rotations.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Rotations and rigid motions}
+\label{ch:rotations}
+
+\section{Rotations in 2-D}
+Rotating a point $(x,y)$ anticlockwise by angle $\theta$ about the origin gives
+\begin{equation}
+\begin{pmatrix}x'\\y'\end{pmatrix}=\begin{pmatrix}\cos\theta&-\sin\theta\\\sin\theta&\cos\theta\end{pmatrix}\begin{pmatrix}x\\y\end{pmatrix}.
+\end{equation}
+Check with $\theta=90^\circ$: $(1,0)\to(0,1)$. The box's ``yaw'' (its angle on the table) is a 2-D rotation of this kind.
+
+\section{Rotations in 3-D}
+A 3-D rotation is a $3\times3$ orthogonal matrix with determinant $+1$; the set of them is called $SO(3)$. Although it has 9 entries, it has only \textbf{3 degrees of freedom} (the 6 constraints $R^\top R=I$ remove the rest). Ways to describe those 3 numbers:
+\begin{itemize}
+\item \textbf{Euler angles} (yaw, pitch, roll): intuitive, but they have a singularity (``gimbal lock'') where two angles describe the same motion, which breaks optimisers.
+\item \textbf{Axis--angle}: a unit axis $\bm k$ and an angle $\theta$, packed into one vector $\bm\omega=\theta\bm k$. This is what our bundle adjustment uses for small updates.
+\item \textbf{Quaternions}: four numbers $(q_w,q_x,q_y,q_z)$ of unit length; convenient for interpolation (``slerp''), used in our rolling-shutter renderer and in MapAnything's outputs.
+\end{itemize}
+
+\section{Rodrigues' formula}
+The rotation by angle $\theta$ about unit axis $\bm k$ is
+\begin{equation}
+R=\exp([\bm\omega]_\times)=I+\sin\theta\,[\bm k]_\times+(1-\cos\theta)[\bm k]_\times^2 .
+\label{eq:rodrigues}
+\end{equation}
+\textit{Why it works.} Split a vector $\bm a$ into the part along the axis (unchanged by rotation) and the part perpendicular to it (rotated in the plane perpendicular to $\bm k$). In that plane, $\bm k\times\bm a$ is the perpendicular part turned by $90^\circ$; a rotation by $\theta$ mixes ``the perpendicular part'' and ``it turned by $90^\circ$'' with weights $\cos\theta$ and $\sin\theta$. Writing that out with $[\bm k]_\times$ gives Equation~\eqref{eq:rodrigues}.
+
+\section{Small rotations: the key identity}
+For a tiny angle, $\sin\theta\approx\theta$ and $1-\cos\theta\approx\theta^2/2\approx0$, so
+\begin{equation}
+\exp([\delta\bm\omega]_\times)\approx I+[\delta\bm\omega]_\times,\qquad
+\exp([\delta\bm\omega]_\times)\bm a\approx\bm a+\delta\bm\omega\times\bm a=\bm a-[\bm a]_\times\delta\bm\omega .
+\label{eq:smallrot}
+\end{equation}
+This single identity produces every rotation derivative in bundle adjustment: \emph{rotating $\bm a$ by a small $\delta\bm\omega$ moves it by $-[\bm a]_\times\delta\bm\omega$}.
+
+\begin{pitfall}
+Never add or average rotation matrices entry by entry: the result is not a rotation. Update a rotation by \emph{multiplying} it with a small rotation, $R\leftarrow\exp([\delta\bm\omega]_\times)R$. Our \texttt{ba2.py} does this (the ``left perturbation'').
+\end{pitfall}
+
+\section{Rigid motions}
+A \textbf{rigid motion} (or \textbf{pose}) rotates and then translates: $\bm X'=R\bm X+\bm t$. It preserves all distances and angles, and it has 6 degrees of freedom (3 rotation + 3 translation).
+
+\textbf{Camera pose convention.} For a camera, we write the \emph{world-to-camera} motion $\bm X_c=R\bm X+\bm t$. The camera's centre $\bm C$ is the world point that maps to the camera-frame origin: $R\bm C+\bm t=\bm 0$, so
+\begin{equation}
+\bm C=-R^\top\bm t .
+\end{equation}
+The inverse motion (camera-to-world) is $\bm X=R^\top\bm X_c+\bm C$; MapAnything and many other tools report this ``cam2world'' form. Confusing the two is one of the most common bugs in vision code.
+
+\section{Similarity transforms}
+Adding a uniform scale factor $s>0$ gives a \textbf{similarity}: $\bm X'=sR\bm X+\bm T$, with 7 degrees of freedom. It preserves shapes and angles but not sizes: a 300\,mm box becomes a $300s$\,mm box. Similarities are the central object of the project, because a reconstruction made only from images is correct exactly \emph{up to an unknown similarity} (Chapter~\ref{ch:sfm}), and fixing that similarity, above all the $s$, is what the CCTV is for.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+\draw[thick,fill=orange!25] (0,0) rectangle (1.5,1);
+\node[below,font=\small] at (0.75,-0.1) {original};
+\draw[->,>=Stealth] (2,0.5) -- (3,0.5) node[midway,above,font=\scriptsize]{rigid};
+\begin{scope}[shift={(4,0.2)},rotate=25]\draw[thick,fill=orange!25] (0,0) rectangle (1.5,1);\end{scope}
+\node[below,font=\small] at (4.5,-0.1) {same size};
+\draw[->,>=Stealth] (6.2,0.5) -- (7.2,0.5) node[midway,above,font=\scriptsize]{similarity};
+\begin{scope}[shift={(8,0)},rotate=25]\draw[thick,fill=orange!25] (0,0) rectangle (2.25,1.5);\end{scope}
+\node[below,font=\small] at (8.9,-0.1) {same shape, $1.5\times$ size};
+\end{tikzpicture}
+\end{center}
+
+\section{Interpolating rotations}
+To find the pose halfway between two poses (needed for rolling shutter, Chapter~\ref{ch:rs}), interpolate positions linearly, but rotations along the shortest arc: $R(\alpha)=\exp(\alpha\log(R_1R_0^\top))R_0$, which quaternion \textbf{slerp} implements.
+
+\begin{exercise}
+\begin{enumerate}[nosep]
+\item A camera has $R=I$ and $\bm t=(0,0,-2)$. Where is it?
+\item How many numbers does it take to describe a similarity transform, and which one can images never determine?
+\end{enumerate}
+\answer{(1) $\bm C=-R^\top\bm t=(0,0,2)$. (2) Seven: three rotation, three translation, one scale. Images alone can never determine the scale (nor the overall rotation and position, which do not matter for size).}
+\end{exercise}
+
+\begin{takeaways}
+Rotations have 3 degrees of freedom; update them multiplicatively with small axis--angle steps, using $\exp([\delta\bm\omega]_\times)\bm a\approx\bm a-[\bm a]_\times\delta\bm\omega$. Poses are 6-DoF rigid motions with camera centre $\bm C=-R^\top\bm t$. Similarities add the 7th number, the scale, which is the number this whole project is about.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Derivatives, gradients and linearisation}
+\label{ch:calculus}
+
+\begin{beginner}
+The \textbf{derivative} $f'(x)$ is the slope of $f$ at $x$: how much the output changes per unit change of the input, for very small changes. If $f(x)=x^2$, then $f'(x)=2x$: at $x=3$, nudging $x$ by $0.01$ changes $f$ by about $0.06$.
+\end{beginner}
+
+\section{Linearisation}
+Close to a point $x_0$, every smooth function looks like a straight line:
+\begin{equation}
+f(x_0+\delta)\approx f(x_0)+f'(x_0)\,\delta .
+\end{equation}
+This is the first-order Taylor expansion. It is the engine of two big ideas in these notes: \textbf{error propagation} (a small input error $\delta$ produces an output error $f'\delta$; Chapter~\ref{ch:prob}) and \textbf{iterative optimisation} (replace a hard curved problem by a sequence of easy straight-line ones; Chapter~\ref{ch:opt}).
+
+\section{Functions of many variables}
+For $f(x_1,\dots,x_n)$, the \textbf{partial derivative} $\partial f/\partial x_k$ is the slope when only $x_k$ changes. Collecting them gives the \textbf{gradient} $\nabla f$, which points uphill most steeply.
+
+For a vector-valued function $\bm g:\R^n\to\R^m$ (for example, the 2 pixel coordinates of a projected point as a function of 6 pose numbers), the derivatives form the $m\times n$ \textbf{Jacobian matrix}
+\begin{equation}
+J=\frac{\partial\bm g}{\partial\bm x},\qquad J_{ik}=\frac{\partial g_i}{\partial x_k},\qquad \bm g(\bm x_0+\bm\delta)\approx\bm g(\bm x_0)+J\bm\delta .
+\end{equation}
+
+\section{The chain rule}
+If $\bm y=\bm g(\bm x)$ and $\bm z=\bm h(\bm y)$, then $\partial\bm z/\partial\bm x=(\partial\bm z/\partial\bm y)(\partial\bm y/\partial\bm x)$: Jacobians multiply. A pixel depends on the camera-frame point, which depends on the pose; so
+\[
+\frac{\partial\,\text{pixel}}{\partial\,\text{pose}}=\frac{\partial\,\text{pixel}}{\partial\bm X_c}\cdot\frac{\partial\bm X_c}{\partial\,\text{pose}} .
+\]
+We compute exactly this in Chapter~\ref{ch:ba}.
+
+\section{The Hessian and minima}
+At a minimum the gradient is zero. Whether a zero-gradient point is a minimum depends on the curvature, the matrix of second derivatives (the \textbf{Hessian}). For least-squares problems the Hessian is approximately $J^\top J$, which is always ``bowl-shaped'' (positive semi-definite), and that is why Gauss--Newton works (Chapter~\ref{ch:opt}).
+
+\section{Checking derivatives numerically}
+A derivative can be checked by \textbf{finite differences}: $f'(x)\approx(f(x+h)-f(x-h))/(2h)$ for small $h$ (e.g.\ $10^{-6}$). We checked every analytic Jacobian in \texttt{ba2.py} and \texttt{ba\_rs.py} this way. A wrong Jacobian does not crash; it silently converges slowly or to the wrong place, so this check is essential.
+
+\begin{exercise}
+For $u=f\,X/Z$ (a pixel coordinate), find $\partial u/\partial X$ and $\partial u/\partial Z$. What do they say about lateral versus depth motion?
+\answer{$\partial u/\partial X=f/Z$ and $\partial u/\partial Z=-fX/Z^2$. Near the image centre ($X$ small) moving the point in depth hardly changes the pixel; moving it sideways changes it a lot. Cameras see sideways motion well and depth poorly.}
+\end{exercise}
+
+\begin{takeaways}
+Derivatives tell how outputs respond to small input changes; Jacobians collect them for vector functions and multiply by the chain rule. Linearisation underlies both error propagation and optimisation. Always verify analytic derivatives numerically.
+\end{takeaways}

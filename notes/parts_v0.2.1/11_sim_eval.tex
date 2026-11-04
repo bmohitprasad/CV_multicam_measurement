@@ -1,0 +1,129 @@
+%=====================================================================
+\part{Simulation, evaluation and the real experiment}
+%=====================================================================
+
+\chapter{The simulator}
+\label{ch:sim}
+
+\section{Why simulate first}
+A claim of millimetre accuracy needs a ground truth better than a millimetre. In a real room, the ``true'' size of a box comes from calipers (good to about 0.05\,mm on hard edges), but the true camera positions, the true CCTV calibration and the true cube size are never known exactly. A simulator knows everything exactly, and lets us switch each error source on and off to see what it does. Its weakness: it only contains the errors we thought of. That is why the real experiment (Chapter~\ref{ch:real}) is the next step.
+
+\section{Two levels}
+\begin{description}
+\item[Level A (geometry only).] Exact projections of known 3-D points plus Gaussian pixel noise; no images. It isolates the estimation geometry and runs thousands of trials quickly. It answers ``if detections had this noise, what accuracy would each method reach?''
+\item[Level B (rendered images).] Photo-like images of a textured room, rendered with exact geometry, then processed by the \emph{real} pipeline: SIFT, COLMAP, ArUco, PnP, bundle adjustment, plane, segmentation, fitting. It adds the errors of real algorithms (corner bias, SIFT localisation, wrong matches, missing texture), which Level A cannot show. The corner bias of Chapter~\ref{ch:markers} was discovered at this level.
+\end{description}
+
+\section{The scene}
+A $5\times4\times2.8$\,m room with textured walls and floor, a table whose top is 0.75\,m high, six $200$\,mm ArUco markers on the floor (IDs 0--5) for CCTV calibration, an 80\,mm marker on the table (the ``scale bar'' baseline), the target object (box or cylinder, three sizes) plus a distracting second object, a 4K CCTV with $95^\circ$ field of view high in a corner, and a phone ($1920\times1440$, $66^\circ$, with lens distortion) carried on a noisy orbit around the object with the 10\,cm tracking cube attached.
+
+\section{Rendering planes exactly}
+Every surface is a flat textured quadrilateral $\bm X(a,b)=\bm P_0+a\bm U/w+b\bm V/h$, where $(a,b)$ are texture pixel coordinates in a $w\times h$ texture. Projecting with $K[R|\bm t]$:
+\[
+\lambda\begin{pmatrix}u\\v\\1\end{pmatrix}=K\big(R\bm P_0+\bm t+aR\bm U/w+bR\bm V/h\big)=\underbrace{K\big[R\bm U/w\ \ R\bm V/h\ \ R\bm P_0+\bm t\big]}_{H}\begin{pmatrix}a\\b\\1\end{pmatrix}.
+\]
+The map from texture to image is a $3\times3$ \textbf{homography} $H$, so \texttt{cv2.warpPerspective} renders the face exactly, with correct perspective.
+
+\textbf{Which face is in front?} For a plane $\bm n_c^\top\bm X_c=d_c$ in camera coordinates and the pixel ray $\bm X_c=Z\,K^{-1}(u,v,1)^\top$:
+\begin{equation}
+\frac1Z=\frac{\bm n_c^\top K^{-1}(u,v,1)^\top}{d_c},
+\end{equation}
+which is \emph{affine} (linear plus constant) in $(u,v)$. So a per-face, per-pixel depth buffer (z-buffer) is exact and cheap to compute.
+
+\textbf{Realism.} We render at twice the resolution and average down (anti-aliased edges), apply lens distortion with \texttt{cv2.remap}, then blur, vignetting, shot and read noise, and JPEG compression. For rolling shutter, the image is rendered in 72 horizontal bands, each with the pose interpolated (slerp) to its row time.
+
+\begin{pitfall}
+For a texture to look un-mirrored from the front, the visible normal must be $\bm V\times\bm U$, not $\bm U\times\bm V$ (right-hand rule, Chapter~\ref{ch:vectors}). A mirrored ArUco is a different code and is not detected; our first renders had exactly this bug.
+\end{pitfall}
+
+\section{Exporting a synthetic ``real'' capture}
+\texttt{tools/export\_synthetic\_capture.py} writes a rendered scene in exactly the folder format a real capture will have (phone frames with timestamps, CCTV frames, floor survey, calibration). Running \texttt{src/real\_pipeline.py} on it measured $+0.40/+0.64/-0.05$\,mm, testing the real-data code path end to end before any hardware.
+
+\begin{takeaways}
+Simulation gives exact ground truth and switchable error sources. Level A isolates geometry; Level B runs the real algorithms on photo-like renders. Planar textured faces render exactly as homographies with an affine inverse-depth buffer.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Evaluating accuracy honestly}
+\label{ch:eval}
+
+\section{Error metrics}
+For each trial and each dimension, the signed error is $e=\hat L-L$. We report:
+\begin{itemize}[nosep]
+\item \textbf{MAE} (mean absolute error), $\frac1n\sum|e|$: the typical size of an error;
+\item \textbf{RMSE}, $\sqrt{\frac1n\sum e^2}$: weights large errors more; RMSE$\ge$MAE always;
+\item \textbf{bias}, the mean signed error $\frac1n\sum e$: a non-zero bias reveals a systematic effect (rolling shutter showed up this way);
+\item \textbf{p95 of the worst dimension}: for each trial take the largest of the three errors, then the 95th percentile over trials: ``in 19 out of 20 measurements, every dimension is within this'';
+\item \textbf{success rate}: the fraction of trials whose three errors are all within 1\,mm. This is the honest ``millimetre-level'' figure, and it counts failures (no measurement) as misses.
+\end{itemize}
+
+\section{Monte Carlo}
+Each setting is repeated with independent random seeds: new trajectory, new noise, new feature layout. The spread of results over seeds is itself information. With $n$ trials, the standard error of an MAE is about $\mathrm{SD}/\sqrt n$; with 30 trials, differences smaller than about 20\% of the MAE should not be over-interpreted.
+
+\section{How sure is ``18 out of 18''?}
+Observing 18 successes in 18 trials does not prove a 100\% success rate. A 95\% confidence interval for a proportion with no failures has lower bound about $1/(1+1.96^2/n)$ (Wilson interval), here $1/(1+3.84/18)\approx82\%$. The quick ``rule of three'': with zero failures in $n$ trials, the true failure rate is below $3/n$ with 95\% confidence: below 17\% for $n=18$. More trials, especially real ones, are needed to claim more.
+
+\section{Sweeps and ablations}
+A \textbf{sweep} varies one factor (cube size, noise, focal error) around a default and shows the sensitivity to it. An \textbf{ablation} removes or changes one component (subpix instead of AprilTag refinement, partial orbit, 1080p CCTV) to show what it contributes. Neither shows \textbf{interactions}, cases where two factors together do something neither does alone; a factorial design or the real experiment is needed for those.
+
+\section{Reading the report's tables}
+\begin{itemize}[nosep]
+\item ``0.25 (0.7)'' means MAE 0.25\,mm with worst error 0.7\,mm.
+\item ``oracle'' rows use the simulator's true scale: they show the best the shape alone can do, a reference, not a method.
+\item Compare methods \emph{on the same scenes}; different scenes have different difficulty.
+\item A difference smaller than the scene-to-scene spread is not a finding.
+\end{itemize}
+
+\begin{takeaways}
+Report MAE, RMSE, bias, the 95th percentile of the worst dimension, and the all-within-1\,mm success rate, counting failures. Use many seeds; know the uncertainty of your own averages and proportions; sweeps show sensitivities, not interactions.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{From simulation to the real experiment}
+\label{ch:real}
+
+\section{What the protocol asks for, and why}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Requirement & Reason (chapter)\\
+\midrule
+4K CCTV, high or on the ceiling & 1080p doubles the error; looking down puts the orbit across the CCTV's rays (\ref{ch:scale})\\
+Cube 10--15\,cm, rigid clamp & small cubes flip; play changes the hand--eye transform (\ref{ch:markers})\\
+Markers measured with calipers & cube size error passes 1:1 into every dimension (\ref{ch:syst})\\
+AprilTag corner refinement & SUBPIX biases scale by about 1\% (\ref{ch:markers})\\
+Phone focus locked, stabilisation off & intrinsics must be constant (\ref{ch:calib})\\
+Phone focal self-calibrated & a 1\% fixed focal error gives 2\,mm (\ref{ch:syst})\\
+Full orbit $\ge300^\circ$ & every face must be observed (\ref{ch:dims})\\
+Move smoothly and slowly & motion blur and rolling-shutter shear scale with speed (\ref{ch:rs})\\
+Common clock within 10\,ms & lag is a sideways error the joint BA trusts (\ref{ch:syst})\\
+Calipers: 3 repeats per dimension & ground truth with its own uncertainty (\ref{ch:accuracy})\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{How the real-data pipeline works}
+\texttt{src/real\_pipeline.py} runs the same chain as the simulator on a capture folder:
+\begin{enumerate}[nosep]
+\item \textbf{CCTV calibration}: intrinsics from the ChArUco calibration file; extrinsics by PnP on the surveyed floor markers in a static CCTV frame (\texttt{cctv\_static.jpg}).
+\item \textbf{Pairing frames}: each phone frame is paired with the CCTV frame nearest in time (after the measured clock offset), and pairs more than 20\,ms apart are dropped.
+\item \textbf{Phone SfM} with COLMAP, self-calibrating the focal length by default.
+\item \textbf{Cube tracking} in each paired CCTV frame (AprilTag corner refinement), using the caliper-measured marker sizes.
+\item \textbf{Fusion}: Umeyama, then joint BA.
+\item \textbf{Which object?} The user gives one pixel on the object in the static CCTV frame. That pixel is a ray (Chapter~\ref{ch:pinhole}). Among the reconstructed (metric) points within 2\,cm of the ray, the 20 closest to the CCTV belong to the first surface the ray hits, the object's visible side; their mean is the ROI for segmentation. This ``ray picking'' needs only a click, no 3-D annotation and no guess of the object's height. (In simulation, where no one clicks, the ROI is the ray through the centre of the object's CCTV pixels intersected with a horizontal plane at half the object's height.)
+\item \textbf{Measurement}: support plane, segmentation, box/cylinder fit and model selection, with per-face point counts, cube-tracking RMS and inlier fraction written to \texttt{result.json}.
+\end{enumerate}
+
+\section{What will probably be worse in reality}
+\begin{itemize}[nosep]
+\item Rolling shutter and auto-exposure on the phone.
+\item Real lens behaviour not captured by the distortion model.
+\item Specular (shiny) and transparent surfaces: features and masks become unreliable.
+\item Rounded box edges and soft cardboard: ``length'' must be defined (outer caliper dimension).
+\item The person's body occluding the cube in the CCTV view.
+\end{itemize}
+Each of these has a place in the error budget of Chapter~\ref{ch:syst}. The first real capture should therefore log, for each object, the per-face point counts, the cube-tracking inlier fraction and RMS, and the fitted plane's scatter, so that a bad measurement can be explained, not just observed.
+
+\begin{takeaways}
+Every requirement of the capture protocol traces back to a simulation finding. Expect reality to add errors the simulator does not contain; log enough diagnostics to attribute them.
+\end{takeaways}

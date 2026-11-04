@@ -1,0 +1,139 @@
+%=====================================================================
+\part{Hard cases: untextured objects and moving sensors}
+%=====================================================================
+
+\chapter{Objects without texture: silhouettes}
+\label{ch:silhouette}
+
+\section{What is left when features fail}
+SfM triangulates features (Chapter~\ref{ch:features}). A plain box has none on its faces, so the cloud contains no points on it, and the cuboid fit has nothing to fit. But the \emph{scene} is still textured (table, walls, floor), so the phone's poses, and through the CCTV their metric frame, are still accurate. What the object still offers is its \textbf{outline}. In every image it covers a region, its \textbf{silhouette} or \textbf{mask}, whose boundary is the projection of its \textbf{contour generator}: the curve on its surface where viewing rays just graze it.
+
+\section{Getting masks}
+In practice a segmentation network (for example SAM, prompted with the object's position from the CCTV's ROI projected into each phone frame) outputs a mask per frame. In simulation, the renderer gives the exact fractional coverage of each pixel; we add random noise or a systematic dilation to mimic segmentation errors.
+
+\section{The signed distance of a mask}
+Let $M$ be the mask in one image. Its \textbf{signed distance function} is
+\begin{equation}
+\phi(\bm u)=\begin{cases}+\operatorname{dist}(\bm u,\partial M) & \bm u\notin M\\-\operatorname{dist}(\bm u,\partial M) & \bm u\in M\end{cases}
+\end{equation}
+so $\phi=0$ exactly on the boundary and grows by one per pixel moved away from it. It is computed with two \textbf{Euclidean distance transforms} (fast algorithms that give every pixel its distance to the nearest pixel of a set), one for the inside and one for the outside. We compute them on a $4\times$ up-sampled crop of the soft mask thresholded at 0.5, which places the boundary to about $1/8$\,px instead of a whole pixel.
+
+\section{Model-based silhouette fitting}
+For a cuboid $\bm\theta=(c_x,c_y,\psi,L,W,H)$ on the support plane (or a cylinder $(c_x,c_y,r,H)$), predict its outline in image $i$:
+\begin{enumerate}[nosep]
+\item sample points densely along the box's 12 edges (or the cylinder's two end circles);
+\item project them with the full camera model (pose from the joint BA, intrinsics, distortion);
+\item take the 2-D convex hull of the projections: for a convex object, this is exactly its silhouette;
+\item resample the hull's perimeter to $K=160$ evenly spaced points $\bm u_{ik}(\bm\theta)$.
+\end{enumerate}
+Then minimise
+\begin{equation}
+\min_{\bm\theta}\sum_i\sum_k\rho\big(\phi_i(\bm u_{ik}(\bm\theta))\big),
+\end{equation}
+which is zero when every predicted outline lies on the observed boundary. Only six (or four) unknowns are fitted against about 8000 boundary samples, so finite-difference Jacobians are cheap.
+
+\begin{intuition}
+Each image says: ``the object's outline is \emph{here}''. One image fixes the object only up to its viewing cone; fifty images from all around intersect the cones, and the parametric model removes everything except the six numbers we want.
+\end{intuition}
+
+\section{Why not just intersect the cones? The visual hull}
+The \textbf{visual hull} is the intersection of all viewing cones (Laurentini 1994), computed by ``carving'' a voxel grid: a voxel survives only if it projects inside the mask in every view that sees it.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.85,>=Stealth]
+\draw[gray,dashed] (-4.2,0.8) -- (3.6,0.8); \draw[gray,dashed] (-4.2,-0.8) -- (3.6,-0.8);
+\draw[->,gray] (-5,0) -- (-4.3,0) node[midway,above,font=\scriptsize]{view 1};
+\draw[gray,dashed] (-3.4,-1.8) -- (1.6,3.2); \draw[gray,dashed] (-1.6,-3.2) -- (3.4,1.8);
+\draw[->,gray] (-2.9,-3.6) -- (-2.3,-3.0) node[midway,left,font=\scriptsize]{view 2};
+\draw[thick,blue,fill=blue!10] (-0.8,0.8) -- (2.4,0.8) -- (0.8,-0.8) -- (-2.4,-0.8) -- cycle;
+\fill[orange!50] (-0.8,-0.8) rectangle (0.8,0.8);
+\node[font=\small] at (0,0) {object};
+\node[right,font=\small,align=left] at (3.7,0) {blue: visual hull from two\\(parallel-projection) views:\\both silhouettes match it,\\but it is far bigger};
+\end{tikzpicture}
+\end{center}
+
+\begin{proposition}
+The visual hull always contains the object.
+\end{proposition}
+\begin{proof}
+Every point of the object projects inside the object's mask in every view, so it is never carved away.
+\end{proof}
+Regions that no camera ever looks ``past'' are never carved. For a camera ring at 20--40$^\circ$ elevation, that includes a cap above the top face and wedges at the vertical edges. Our 1\,cm voxel hull over-estimated dimensions by 6--79\,mm. Fitting a parametric model to the silhouettes avoids this: the model's own geometry decides what lies between the views. We use a coarse hull only to \emph{initialise} the fit.
+\begin{pitfall}
+A coarse visual hull must only count voxels seen by many frames. A voxel visible in just 5 of 50 frames that happens to fall inside the mask in those 5 is not evidence of anything. Our first initialisation made this mistake and the fit diverged to metres.
+\end{pitfall}
+
+\section{Precision and the mask bias}
+A boundary sample with independent error $\sigma_b$ pixels moves a face by $\sigma_bZ/f$. With $n$ effective independent samples per face, $\sigma_{\text{face}}\approx\sigma_bZ/(f\sqrt n)$, which is tiny. A \textbf{systematic} dilation of the masks by $\beta$ pixels (segmentation networks typically err to one side) instead moves every face outward by about $\beta Z/f$, so each dimension grows by about $2\beta Z/f$. At $Z=0.7$\,m, $f=1478$ and $\beta=0.5$\,px: 0.47\,mm. \textbf{Random mask noise averages out; mask bias does not}, the same lesson as the marker corners.
+
+\begin{inproject}
+Report v0.2: with joint-BA poses, the plain box (on which features failed by 127\,mm) is measured to 0.25\,mm mean error (0.54\,mm worst). Textured boxes reach 0.16--0.26\,mm and cylinders 0.22--0.33\,mm. $\pm$1\,px random mask noise changes nothing; a +0.5\,px bias adds 0.2--0.6\,mm.
+\end{inproject}
+
+\begin{takeaways}
+When features fail, outlines remain. Represent each mask by its signed distance, predict the model's outline as the convex hull of its projected edges, and fit the few shape parameters to all views. Visual hulls are always too big. Random mask errors average away; a consistent mask bias of $\beta$ pixels adds $2\beta Z/f$ to every dimension.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Rolling shutter}
+\label{ch:rs}
+
+\section{Global versus rolling shutter}
+A \textbf{global shutter} exposes all pixels at the same instant. Most phone sensors use a \textbf{rolling shutter}: rows are exposed and read one after another, top to bottom, over a \textbf{readout time} $T_{ro}$ of about 10--30\,ms. If the camera moves during readout, each row sees the world from a slightly different pose, and the image is \emph{sheared}.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.8]
+\draw[thick] (0,0) rectangle (2,2.4); \fill[orange!50] (0.6,0.4) rectangle (1.4,2.0);
+\node[below,font=\small] at (1,-0.1) {global shutter};
+\begin{scope}[xshift=4cm]
+\draw[thick] (0,0) rectangle (2,2.4); \fill[orange!50] (0.3,2.0) -- (1.1,2.0) -- (1.7,0.4) -- (0.9,0.4) -- cycle;
+\node[below,font=\small] at (1,-0.1) {rolling shutter, panning};
+\foreach \y in {0.3,0.7,...,2.3}{\draw[gray!50] (0,\y) -- (2,\y);}
+\end{scope}
+\end{tikzpicture}
+\end{center}
+
+\section{The row-time model}
+Row $v$ of an $H$-row image is exposed at
+\begin{equation}
+t_v=t_0+\Big(\frac vH-\frac12\Big)T_{ro},
+\end{equation}
+where $t_0$ is the middle of the frame. For small motion with angular velocity $\bm\omega$ and linear velocity $\bm v$, the pose at time $t_0+\tau$ is $R(\tau)\approx\exp([\bm\omega\tau]_\times)R_0$, $\bm C(\tau)\approx\bm C_0+\bm v\tau$.
+
+\section{How large is the effect?}
+A rotation rate $\omega$ shifts image content by about $f\,\omega\,T_{ro}$ pixels between the top and bottom rows. For our orbit ($300^\circ$ in 25\,s, $\omega\approx12^\circ$/s $=0.21$\,rad/s), $f=1478$\,px and $T_{ro}=25$\,ms, that is about 7.7\,px: far above the 0.5\,px feature noise. A global-shutter bundle adjustment must explain sheared images with one pose per image, so it compromises: some of the shear goes into the poses (harmless), some into the structure (harmful).
+
+\begin{inproject}
+Report v0.2, 4 scenes: with 25 and 50\,ms readout, joint-BA fusion stays sub-millimetre on average, but its mean \emph{signed} error grows from +0.17 to +0.32 and +0.46\,mm, with a worst case of 1.33\,mm. A scale bar next to the object and the silhouette fit are not measurably affected. A bias that grows with readout time is the signature of an unmodelled systematic effect.
+\end{inproject}
+
+\section{Rolling-shutter bundle adjustment, and why ours is degenerate}
+\label{sec:rsba}
+The principled fix (Hedborg et al.\ 2012) gives each frame $i$ a linear velocity $\bm v_i$ and angular velocity $\bm\omega_i$ besides its pose, and projects each observation with the pose at its own row time $\tau=(v/H-\frac12)T_{ro}$:
+\begin{equation}
+\bm X_c=\exp([\bm\omega_i\tau]_\times)\big(R_i\bm X+\bm t_i-\tau R_i\bm v_i\big).
+\end{equation}
+That is six extra unknowns per frame. We implemented it (\texttt{ba\_rs.py}): at zero readout it reproduces the ordinary BA to $10^{-7}$\,m, and its Jacobians pass the finite-difference check. \textbf{But it does not work yet}, and the reason is instructive.
+
+\textbf{Symptom 1: cost below the truth.} With weak velocity priors, the optimiser reached a cost of 5167 where the \emph{true} parameters give 7840. A model whose best fit is much better than the truth is \textbf{over-fitting}: its extra freedom explains noise, not signal.
+
+\textbf{Symptom 2: over-correction.} With priors tying each frame's velocity to the motion between neighbouring frames, the bias flipped sign and grew: from $+1.33$\,mm to $-2.44$\,mm on one scene.
+
+\textbf{Why: degeneracy.} With a free velocity per frame, there exist combinations of ``shrink or bend the structure'' and ``adjust the velocities'' that reproduce the sheared images almost equally well. In the limit, the rolling-shutter model has families of exactly-equivalent solutions for some motions (Albl et al.\ 2016; Ito and Okatani 2017 call these \emph{critical motion sequences}). Our orbit, smooth and planar with the phone mostly turning about one axis, is close to such a sequence: the shear of a turning camera looks like a slanted scene.
+
+\textbf{What would fix it} (future work, not done):
+\begin{itemize}[nosep]
+\item a \emph{continuous-time} trajectory (a spline through all frames) so velocities cannot vary freely from frame to frame;
+\item a known (calibrated) readout time and gyroscope readings for $\bm\omega$, which remove most of the freedom;
+\item more varied motion (tilting as well as orbiting).
+\end{itemize}
+Until then, the practical remedies are: move slowly (the shear is proportional to $\omega$), use a global-shutter camera when available, and rely on the silhouette fit, which is unaffected. The code is labelled \emph{experimental, not validated}, and none of the report's results use it.
+
+\begin{exercise}
+The phone turns at $6^\circ$/s instead of $12^\circ$/s with the same readout. How large is the shear?
+\answer{Half: about 3.9\,px. Moving twice as slowly halves rolling-shutter distortion (and also halves motion blur).}
+\end{exercise}
+
+\begin{takeaways}
+Rolling shutter shears images by $f\omega T_{ro}$ pixels, about 8\,px for our orbit, and biases fused dimensions by a few tenths of a millimetre. Adding per-frame velocities to BA is the textbook fix, but with freely varying velocities and a smooth orbit it is degenerate: it fits noise and over-corrects. Constrain the motion (splines, gyroscope, known readout) before trusting it.
+\end{takeaways}

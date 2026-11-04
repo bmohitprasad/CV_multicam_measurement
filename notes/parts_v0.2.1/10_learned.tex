@@ -1,0 +1,140 @@
+%=====================================================================
+\part{Learned 3-D reconstruction}
+%=====================================================================
+
+\chapter{Neural networks from scratch}
+\label{ch:nn}
+
+\section{A neuron and a layer}
+A \textbf{neuron} computes a weighted sum of its inputs plus a constant, then applies a simple non-linear function: $y=\phi(\bm w^\top\bm x+b)$. A common $\phi$ is the ReLU, $\phi(z)=\max(z,0)$. A \textbf{layer} is many neurons side by side, i.e.\ a matrix product plus a non-linearity: $\bm y=\phi(W\bm x+\bm b)$. A \textbf{network} stacks layers: $\bm y=\phi(W_3\,\phi(W_2\,\phi(W_1\bm x+\bm b_1)+\bm b_2)+\bm b_3)$.
+
+\begin{intuition}
+Each layer is a transformation like those of Chapter~\ref{ch:matrices}, followed by a bend. Stacking many bent transformations can approximate almost any function, from ``image $\to$ is there a cat'' to ``set of images $\to$ 3-D point for every pixel''.
+\end{intuition}
+
+\section{Training is least squares (again)}
+The weights $W_k,\bm b_k$ are the unknowns. Given training examples (inputs with known correct outputs), define a \textbf{loss}, for example the mean squared difference between the network's output and the truth, and minimise it. This is the same idea as Chapter~\ref{ch:opt}, with two differences: there are millions to billions of unknowns, and the loss is far from quadratic. So instead of Gauss--Newton we take small steps downhill, \textbf{gradient descent}: $\bm w\leftarrow\bm w-\eta\nabla_{\bm w}\text{loss}$, using random small batches of examples (\textbf{stochastic} gradient descent, or its refinement Adam).
+
+\textbf{Backpropagation} computes the gradient with respect to every weight by the chain rule (Chapter~\ref{ch:calculus}), going backward from the loss through the layers.
+
+\section{Generalisation and the domain gap}
+A network is only trustworthy on inputs that resemble its training data. Images of a kind it has never seen (a different camera, different lighting, \emph{synthetic renders}) can produce confident but wrong outputs. This is the \textbf{domain gap}. It matters a great deal for metric scale (Chapter~\ref{ch:learned}).
+
+\section{Over-fitting}
+A model with many parameters can fit its training data, noise included, while doing badly on new data. The same thing happened in our rolling-shutter BA (Chapter~\ref{ch:rs}): too much freedom fits noise. The cure is the same: more data, or fewer or better-constrained parameters.
+
+\begin{takeaways}
+Networks are stacks of matrix products and simple non-linearities, trained by gradient descent with backpropagated gradients to minimise a loss on examples. They work well on data like their training data, and can fail silently outside it.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{From pixels to tokens: convolution, attention and DINOv2}
+\label{ch:transformers}
+
+\section{Convolutional networks}
+A \textbf{convolution} slides a small filter (say $3\times3$ weights) over the image and computes a weighted sum at each position: the same weights everywhere. Early layers learn edge and blob detectors (much like the gradients of Chapter~\ref{ch:features}); deeper layers combine them into parts and objects. For two decades this was the standard design for images.
+
+\section{Attention}
+A \textbf{transformer} represents its input as a set of vectors called \textbf{tokens}, and lets every token look at every other token through \textbf{attention}. Each token produces a \emph{query} $\bm q$, a \emph{key} $\bm k$ and a \emph{value} $\bm v$ (three learned linear maps of the token). Token $i$'s output is a weighted average of all values, weighted by how well its query matches each key:
+\begin{equation}
+\text{out}_i=\sum_j\alpha_{ij}\bm v_j,\qquad \alpha_{ij}=\frac{\exp(\bm q_i^\top\bm k_j/\sqrt d)}{\sum_{j'}\exp(\bm q_i^\top\bm k_{j'}/\sqrt d)} .
+\end{equation}
+The weights $\alpha_{ij}$ (a ``softmax'') are positive and sum to one.
+
+\begin{intuition}
+Attention is learned, soft matching. A patch of the box's corner in image 1 can ``ask'' all patches of image 2 which one looks like it, and pull information from the match. That is what feature matching (Chapter~\ref{ch:features}) does by hand, here learned end-to-end and done for every patch at once.
+\end{intuition}
+
+\section{Vision transformers and patches}
+A \textbf{vision transformer} (ViT) cuts the image into square patches (for DINOv2, $14\times14$ pixels), turns each into a token, and runs many attention layers. The image size must be a multiple of the patch size: $518=37\times14$ and $392=28\times14$, which is why MapAnything works on $518\times392$ images, a $37\times28=1036$-token grid per view.
+
+\section{Self-supervised features: DINOv2}
+\textbf{DINOv2} (Oquab et al.\ 2023, Meta) is a large ViT trained \emph{without labels}: a student network learns to produce the same output as a slowly updated teacher network for different crops and augmentations of the same image. Trained on 142 million images, it learns general-purpose features that describe what each patch contains and how it relates to its surroundings. Many recent 3-D models, MapAnything included, use DINOv2 as their image encoder. (Its code is fetched through PyTorch Hub, which is why installing MapAnything required cloning the DINOv2 repository; see Part XII.)
+
+\begin{takeaways}
+Transformers turn images into patch tokens and let tokens exchange information by attention, a learned form of matching. DINOv2 is a large self-supervised ViT whose features underpin modern 3-D models; it works on $14\times14$-pixel patches.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Feed-forward 3-D reconstruction and MapAnything}
+\label{ch:learned}
+
+\section{The idea: skip the pipeline}
+Classical SfM is a long pipeline of hand-designed steps (features, matching, RANSAC, registration, triangulation, BA). \textbf{Feed-forward reconstruction} replaces it with one network: images in, 3-D geometry out, in a single pass.
+\begin{itemize}[nosep]
+\item \textbf{DUSt3R} (Wang et al.\ 2024) introduced \emph{pointmaps}: for each pixel of an image pair, the network predicts the 3-D point it sees, in the first camera's frame. Camera poses and intrinsics then follow from the pointmaps.
+\item \textbf{MASt3R} (2024) added learned matching features; \textbf{VGGT} (Wang et al.\ 2025) handles many views at once and predicts cameras, depth and point maps directly.
+\item \textbf{MapAnything} (Keetha et al.\ 2025, Meta) handles any number of views and optionally accepts extra inputs (intrinsics, poses, depth). It predicts a \emph{factored} geometry: per-pixel ray directions, depth along each ray, camera poses, and one \textbf{metric scale factor} for the whole scene.
+\end{itemize}
+
+\section{What ``metric'' means for a network}
+Chapter~\ref{ch:sfm} proved that images contain no information about absolute size. So how can a network output metres? It \emph{learns typical sizes} from its training data: doors are about 2\,m tall, tables about 0.75\,m, rooms a few metres across. Its metric scale is a learned prior, an educated guess from appearance, not a measurement. It can be quite good on ordinary real photos and badly wrong on unusual ones.
+
+\section{Why it cannot reach millimetres on its own}
+\begin{enumerate}
+\item \textbf{Resolution.} The images are resized to $518\times392$. At 0.7\,m the phone's GSD becomes $700/399\approx1.75$\,mm/px instead of 0.47 (Chapter~\ref{ch:pinhole}).
+\item \textbf{Regression, not measurement.} The network outputs its best guess of depth for each pixel. It is not forced, as BA is, to make all views agree with every observed pixel to within its noise; it has no explicit multi-view consistency step at the end.
+\item \textbf{Per-view inconsistency.} Each view's depth map has its own small errors (a few millimetres to centimetres, including small scale differences between views). When 50 such clouds are merged, a flat table becomes a thick slab.
+\item \textbf{No uncertainty model.} BA's residuals are weighted by known pixel noise; the network's confidence is learned and not calibrated in millimetres.
+\end{enumerate}
+These are limits of the current feed-forward form, not of learning as such; systems that use the network's output to initialise a classical BA (e.g.\ MASt3R-SfM, VGGT with BA) recover much of the precision.
+
+\section{How we tested it}
+\begin{inproject}
+Scripts in \texttt{experiments/learned/}; MapAnything code at \texttt{third\_party/map-anything}, environment \texttt{.venv\_ma}, weights \texttt{facebook/map-anything} (CC-BY-NC, research use).
+\begin{enumerate}[nosep]
+\item \textbf{Inputs.} Each scene's 50 (or 20) phone frames, undistorted with the known calibration (MapAnything assumes a pinhole camera) and resized to exactly $518\times392$, so that the intrinsics scale exactly ($u'=(u+0.5)s-0.5$, Section~\ref{sec:pixconv}). Two modes: \emph{images only}, and \emph{images + calibrated intrinsics}.
+\item \textbf{Inference} on one GPU: about 40\,s per 50-view scene, 22\,GB peak memory.
+\item \textbf{Scale and frame} from the CCTV exactly as for COLMAP: cube PnP per frame, robust Umeyama from MapAnything's camera centres to the CCTV-tracked centres (joint BA is impossible without feature tracks). An \emph{oracle} alignment to the true centres separates shape error from scale error.
+\item \textbf{Measurement} with the same plane/segment/cuboid pipeline, with two changes for the dense, noisier cloud: thresholds scaled to the measured table scatter $\sigma$ (plane band $\max(3\text{\,mm},2.5\sigma)$, minimum object height $\max(5\text{\,mm},4\sigma)$, Huber scale $\max(1.5\text{\,mm},\sigma)$), and the dense segmentation of Chapter~\ref{ch:dims}.
+\end{enumerate}
+\end{inproject}
+
+\section{First result (one scene) and how to read it}
+On the first scene (medium box, 50 views, true size $308\times191\times136$\,mm), with the cameras aligned to the truth:
+\begin{itemize}[nosep]
+\item camera centres were 13--15\,mm RMS off the truth (COLMAP: below 1\,mm);
+\item table points scattered by $\sigma\approx5.7$\,mm, and the table surface sat about 17\,mm too low;
+\item MapAnything's own metric scale was 3.2 times too large (the renders' simple textures give the network no reliable size cues);
+\item dimensions: $+4/-4/+16$\,mm with intrinsics, $+7/-3/+16$\,mm images-only. The CCTV-scaled results were identical to the oracle-scaled ones to 0.2\,mm: \textbf{the CCTV fixes the scale perfectly; the remaining error is MapAnything's shape.}
+\end{itemize}
+The large height error follows directly from the misplaced table: height is measured from the support plane, so a 17\,mm plane error is a 17\,mm height error, partly offset by the box top also sitting low.
+
+\section{Full results: 26 scenes}
+\label{sec:maresults}
+The same scenes as report v0.2's Level B: 18 textured boxes (6 small, 6 medium, 6 large) with 50 frames, 4 medium boxes with only 20 frames, and 4 plain (untextured) medium boxes. Errors are the cuboid-fit dimension errors after CCTV scaling (two-step Umeyama), in mm; ``merged'' counts scenes where segmentation joined the box to the neighbouring object (error $>100$\,mm).
+
+\begin{center}\small
+\begin{tabular}{@{}lcrrrrr@{}}
+\toprule
+ & & \multicolumn{3}{c}{MapAnything + CCTV scale} & \multicolumn{2}{c}{COLMAP + CCTV}\\
+\cmidrule(lr){3-5}\cmidrule(l){6-7}
+Scenes & merged & MAE (excl.\ merged) & relative & worst & Umeyama & joint BA\\
+\midrule
+small boxes, 50 frames & 0/6 & 3.1 & 4.0\% & 6.4 & 0.28 & 0.25\\
+medium boxes, 50 frames & 0/6 & 12.0 & 6.4\% & 26.9 & 0.34 & 0.33\\
+large boxes, 50 frames & 2/6 & 29.4 & 8.3\% & 47.5 & 0.31 & 0.19\\
+medium, 20 frames & 1/4 & 8.4 & 5.2\% & 29.3 & 0.25 & 0.17\\
+medium, \textbf{untextured} & 0/4 & 7.9 & 4.2\% & 26.7 & \multicolumn{2}{c}{fails: 127--130 (1--2 of 4 measured)}\\
+\bottomrule
+\end{tabular}
+\end{center}
+(MapAnything with calibrated intrinsics; images-only is within about 1\,mm of these numbers, so giving it the calibration hardly helps.) For the untextured boxes, the silhouette fit of Chapter~\ref{ch:silhouette} reaches \textbf{0.25\,mm} on the same scenes.
+
+\textbf{Diagnostics} (medians over the 18 main scenes): camera centres 19\,mm RMS from the truth after a best similarity alignment (COLMAP: under 1\,mm); table scatter $\sigma=6.3$\,mm; MapAnything's own metric scale 3.3$\times$ too large; CCTV-derived scale error +0.05\%; about 35\,s and 22\,GB of GPU memory per 50-view scene.
+
+\subsection{What the numbers say}
+\begin{enumerate}
+\item \textbf{The CCTV fixes the scale perfectly; the error is in the shape.} CCTV-scaled and oracle-scaled results agree to a fraction of a millimetre in every scene, and the CCTV scale error is 0.05\%. Whatever MapAnything gets wrong, it is not the scale once the CCTV is used.
+\item \textbf{The shape error is \emph{relative} and \emph{systematic}.} It grows with the box (3, 12, 29\,mm for small, medium, large), about 4--8\% of the dimension, so it behaves like a distortion, not like noise (Chapter~\ref{ch:accuracy}). The mean signed errors show its form: footprints come out too \emph{small} (large boxes: $L,W$ by $-18$ and $-30$\,mm) and heights too \emph{large} ($+34$\,mm). Combined with the table sitting 1--3\,cm too low, the predicted depths are compressed and slanted in a way that is consistent across views; averaging 50 views cannot remove it (Chapter~\ref{ch:prob}: bias does not average out).
+\item \textbf{Dense clouds need different segmentation.} Even with the dense-cloud rule, 3 of 26 scenes merged the box with its neighbour. A per-view object mask (Chapter~\ref{ch:silhouette}) would be the right way to select the object's points.
+\item \textbf{Where COLMAP fails, MapAnything degrades gracefully.} On plain boxes it gives 8\,mm instead of nothing (or 130\,mm). But the silhouette method, using COLMAP poses from the textured surroundings, is 30 times better (0.25\,mm).
+\item \textbf{Feed-forward reconstruction is not a millimetre tool yet.} At the resolution and in the form tested, it is two orders of magnitude worse than feature-based SfM with bundle adjustment on textured scenes.
+\end{enumerate}
+
+\subsection{What this suggests}
+The useful roles for a learned model in this project are as \emph{helpers}, not as the measuring instrument: a dense initialiser for bundle adjustment, a source of object masks or a coarse shape for silhouette fitting, and a fallback that never fails outright. A fair next test would refine MapAnything's output with a classical BA on matched pixels (as MASt3R-SfM does), or run it at higher resolution. These results are on simulated renders, so the domain gap (Chapter~\ref{ch:nn}) may make them pessimistic for real photos; the real capture will tell.
+
+\begin{takeaways}
+Feed-forward networks (DUSt3R, VGGT, MapAnything) reconstruct a scene in one pass and even guess metric scale, but that scale is a learned prior and can be wildly wrong out of domain (3.2$\times$ here). Their geometry is centimetre-level: low resolution, per-view regression and no final bundle adjustment. With CCTV scaling their scale problem disappears, but their shape error remains. Their natural role is as a dense initialiser or a fallback where features fail, followed by a classical refinement.
+\end{takeaways}

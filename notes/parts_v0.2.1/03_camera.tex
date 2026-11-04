@@ -1,0 +1,298 @@
+%=====================================================================
+\part{One camera}
+%=====================================================================
+
+\chapter{What a digital image is}
+\label{ch:image}
+
+\section{From light to numbers}
+A camera lens focuses light onto a \textbf{sensor}, a grid of millions of tiny light-sensitive cells (\textbf{pixels}). During the \textbf{exposure} each cell collects photons and converts them to electric charge; the charge is read out, amplified and digitised to a number, typically 0--255 (8 bits). The image is just a table of these numbers: $I(u,v)$, where $u$ is the column (to the right) and $v$ the row (downwards).
+
+Colour sensors put a red, green or blue filter over each cell (the \textbf{Bayer pattern}) and interpolate the missing colours afterwards. For geometry we usually convert to grey.
+
+\textbf{Resolution} is the number of pixels: a 4K CCTV has $3840\times2160$; our simulated phone frames $1920\times1440$; a 1080p camera $1920\times1080$.
+
+\section{Where image errors come from}
+\begin{description}[nosep]
+\item[Shot noise.] Photons arrive randomly; a pixel expecting $N$ photons gets $N\pm\sqrt N$. Dark regions are relatively noisier.
+\item[Read noise.] The electronics add a small constant noise.
+\item[Blur.] Defocus, the lens's own imperfection, and \textbf{motion blur} (the camera moves during the exposure) spread each point over several pixels.
+\item[Compression.] JPEG discards fine detail in $8\times8$ blocks.
+\item[Vignetting.] The image is darker towards the corners.
+\item[Rolling shutter.] Many phone sensors read rows one after another, so different rows are captured at slightly different times (Chapter~\ref{ch:rs}).
+\end{description}
+Our simulator adds all of these (Chapter~\ref{ch:sim}), because each of them affects how precisely a corner or feature can be located.
+
+\section{Sub-pixel precision}
+\label{sec:subpix}
+A pixel is the smallest unit the sensor stores, but a \emph{feature's position} can be estimated much more finely than one pixel. An edge blurred over 3 pixels produces a smooth intensity ramp; fitting a model of that ramp to the intensities of many pixels locates the edge to about 0.05--0.1\,px. A corner of a printed marker, fitted from two straight edges each 40\,px long, can be located to a few hundredths of a pixel in clean conditions.
+
+\begin{intuition}
+Pixels are like the ticks on a ruler, but you can still read a ruler to a fraction of a tick if the thing you measure has a sharp, well-understood shape. Sub-pixel measurement \emph{is} that reading-between-the-ticks. It only works if the model of the shape is right; if it is subtly wrong, the reading is subtly biased (the ArUco corner bias of Chapter~\ref{ch:markers}).
+\end{intuition}
+
+\section{Pixel coordinate conventions}
+\label{sec:pixconv}
+Where exactly is ``pixel $(0,0)$''? Two conventions are in use:
+\begin{itemize}[nosep]
+\item \textbf{OpenCV}: the \emph{centre} of the top-left pixel has coordinates $(0,0)$; the pixel covers $[-0.5,0.5]^2$.
+\item \textbf{COLMAP} (and OpenGL): the top-left \emph{corner} of the image is $(0,0)$, so the centre of the top-left pixel is $(0.5,0.5)$.
+\end{itemize}
+\begin{pitfall}
+Mixing them shifts every point by half a pixel, which is 1\,mm at the CCTV's resolution: on its own enough to spoil the whole millimetre budget. Our code converts at every boundary ($c_x^{\text{COLMAP}}=c_x^{\text{OpenCV}}+0.5$, and $-0.5$ on the way back). The same care is needed when resizing: a pixel centre $u$ maps to $(u+0.5)s-0.5$ under a scale $s$, which we used when feeding calibrated intrinsics to MapAnything (Chapter~\ref{ch:learned}).
+\end{pitfall}
+
+\begin{takeaways}
+An image is a grid of noisy numbers. Features can be located to a small fraction of a pixel by fitting a model to many pixels, but only as accurately as the model is right. Keep track of half-pixel conventions.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{The pinhole camera}
+\label{ch:pinhole}
+
+\section{The idea}
+Make a tiny hole in one wall of a dark box. Light from each point of the scene passes through the hole in a straight line and lands at one spot on the back wall, forming an upside-down image. A real camera's lens does the same thing while letting in much more light; geometrically it behaves like a pinhole located at the \textbf{centre of projection}.
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth,scale=1.0]
+\draw[thick] (0,-1.6) -- (0,-0.08); \draw[thick] (0,0.08) -- (0,1.6);
+\node[above,font=\small] at (0,1.6) {pinhole (camera centre)};
+\draw[thick,blue] (-2.2,-1.3) -- (-2.2,1.3) node[above,font=\small]{image plane};
+\draw[->,thick,red] (5,0) -- (5,1.4) node[right,font=\small]{object, height $X$};
+\draw[red!70] (5,1.4) -- (-2.2,-0.616);
+\draw[dashed] (-2.6,0) -- (5.6,0) node[right,font=\small]{optical axis};
+\draw[->,thick,red] (-2.2,0) -- (-2.2,-0.616);
+\draw[<->] (0,-1.9) -- (5,-1.9) node[midway,below,font=\small]{distance $Z$};
+\draw[<->] (-2.2,-1.9) -- (0,-1.9) node[midway,below,font=\small]{focal length $f$};
+\node[left,font=\small] at (-2.2,-0.4) {$x$};
+\end{tikzpicture}
+\end{center}
+
+\section{Similar triangles}
+The ray from the top of the object through the pinhole forms two similar triangles: one with sides $X$ and $Z$ in front, one with sides $x$ and $f$ behind. Therefore
+\begin{equation}
+\frac{x}{f}=\frac{X}{Z}\qquad\Longrightarrow\qquad x=f\,\frac{X}{Z}.
+\end{equation}
+\textbf{The image size is the object size divided by its distance, times the focal length.} Everything in this chapter is this equation, written in 3-D and in pixels. (In the maths we put the image plane in front of the pinhole, which removes the upside-down flip without changing anything else.)
+
+\section{In pixels: the intrinsic matrix}
+Measure $f$ in \emph{pixels} instead of millimetres (divide the physical focal length by the pixel size), and shift the origin from the image centre to the top-left corner using the \textbf{principal point} $(c_x,c_y)$, where the optical axis meets the image. A point $\bm X_c=(X_c,Y_c,Z_c)$ in the camera frame lands at
+\begin{equation}
+u=f\frac{X_c}{Z_c}+c_x,\qquad v=f\frac{Y_c}{Z_c}+c_y .
+\label{eq:pinhole}
+\end{equation}
+In homogeneous coordinates this is a matrix product followed by division by the last entry:
+\begin{equation}
+\lambda\begin{pmatrix}u\\v\\1\end{pmatrix}=K\bm X_c,\qquad
+K=\begin{pmatrix}f&0&c_x\\0&f&c_y\\0&0&1\end{pmatrix},\quad \lambda=Z_c .
+\end{equation}
+$K$ is the \textbf{intrinsic matrix}: it describes the camera itself, not where it is. (Some cameras have slightly different $f_x$ and $f_y$; ours do not.)
+
+\section{Focal length from the field of view}
+\label{sec:fov}
+If the image is $W$ pixels wide and the horizontal field of view is HFOV, the ray to the image edge makes an angle HFOV/2 with the axis, and $W/2=f\tan(\mathrm{HFOV}/2)$:
+\begin{equation}
+f=\frac{W/2}{\tan(\mathrm{HFOV}/2)} .
+\end{equation}
+For the 4K CCTV ($W=3840$, HFOV $95^\circ$), $f\approx1759$\px; for the phone ($W=1920$, $66^\circ$), $f\approx1478$\px. A wider view sees more of the room but gives each pixel a larger patch of it.
+
+\section{Where the camera is: extrinsics}
+A world point first moves into the camera frame by the pose (Chapter~\ref{ch:rotations}), then projects:
+\begin{equation}
+\lambda\begin{pmatrix}u\\v\\1\end{pmatrix}=K\,(R\bm X+\bm t)=\underbrace{K[R\,|\,\bm t]}_{P\ (3\times4)}\begin{pmatrix}\bm X\\1\end{pmatrix}.
+\end{equation}
+$(R,\bm t)$ are the \textbf{extrinsics}; $P$ is the \textbf{projection matrix}. Written as a function, $\bm u=\pi(K,R\bm X+\bm t)$.
+
+\section{Back-projection: a pixel is a ray}
+Inverting the projection: the pixel $(u,v)$ tells us the \emph{direction} $\bm d_c=K^{-1}(u,v,1)^\top$ in the camera frame, i.e.\ the world ray
+\begin{equation}
+\bm X(\mu)=\bm C+\mu\,R^\top K^{-1}\begin{pmatrix}u\\v\\1\end{pmatrix},\qquad\mu>0,
+\end{equation}
+but \emph{not} the distance $\mu$ along it. Every point on that ray projects to the same pixel.
+
+\section{Ground sample distance}
+\label{sec:gsd}
+A pixel at distance $Z$ covers $Z/f$ metres on a surface facing the camera. This \textbf{ground sample distance} (GSD) is the single most important number in this project:
+\begin{center}\small
+\begin{tabular}{lccc}
+\toprule
+Camera & $f$ (px) & $Z$ & GSD\\
+\midrule
+CCTV 1080p, $95^\circ$ & 880 & 3.6 m & 4.1 mm/px\\
+CCTV 4K, $95^\circ$ & 1759 & 3.6 m & 2.0 mm/px\\
+Phone, $66^\circ$, full resolution & 1478 & 0.7 m & 0.47 mm/px\\
+Phone image resized to 518 px (MapAnything) & 399 & 0.7 m & 1.75 mm/px\\
+\bottomrule
+\end{tabular}
+\end{center}
+By error propagation, a feature located to $\sigma_u$ pixels has a \textbf{lateral} (sideways) position error
+\begin{equation}
+\sigma_{\perp}=\frac{Z}{f}\,\sigma_u .
+\label{eq:lateral}
+\end{equation}
+At 0.7\,px on the 4K CCTV that is 1.4\,mm per corner; on the phone, 0.33\,mm.
+
+\begin{example}[Projecting a box corner]
+The CCTV sits at the world origin's corner looking into the room; suppose in its frame a box corner is at $\bm X_c=(0.40,\,0.25,\,3.60)$\,m. Then $u=1759\cdot0.40/3.60+1920=2115.4$, $v=1759\cdot0.25/3.60+1080=1202.2$. Move the corner 2\,mm sideways ($X_c=0.402$): $u$ changes by $1759\cdot0.002/3.6=0.98$\,px, one pixel. Move it 2\,mm further away ($Z_c=3.602$): $u$ changes by $1759\cdot0.40\cdot0.002/3.6^2=0.11$\,px. \textbf{Depth changes are about 9 times harder to see than sideways ones here}, and the factor grows as the point nears the image centre.
+\end{example}
+
+\begin{exercise}
+A 1080p webcam with $70^\circ$ HFOV looks at an object 0.5\,m away. What is its focal length in pixels and its GSD?
+\answer{$f=960/\tan35^\circ\approx1371$\px; GSD $=500/1371\approx0.36$\,mm/px.}
+\end{exercise}
+
+\begin{takeaways}
+Image position $=f\cdot$(sideways offset / depth). Intrinsics $K$ describe the camera, extrinsics $(R,\bm t)$ where it is. A pixel is a ray. The GSD $Z/f$ converts pixel errors into millimetres: 2\,mm/px for the CCTV, 0.5\,mm/px for the phone. Cameras see sideways motion far better than depth motion.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Lens distortion and camera calibration}
+\label{ch:calib}
+
+\section{Lens distortion}
+Real lenses bend straight lines, especially near the image edges: \textbf{barrel} distortion bulges them outward (common in wide CCTV lenses), \textbf{pincushion} pinches them inward. The Brown--Conrady model applies the distortion to normalised coordinates $(x,y)=(X_c/Z_c,Y_c/Z_c)$ before multiplying by $K$:
+\begin{equation}
+\begin{aligned}
+x_d&=x(1+k_1r^2+k_2r^4+k_3r^6)+2p_1xy+p_2(r^2+2x^2),\\
+y_d&=y(1+k_1r^2+k_2r^4+k_3r^6)+p_1(r^2+2y^2)+2p_2xy,\qquad r^2=x^2+y^2 .
+\end{aligned}
+\end{equation}
+The $k_i$ are \textbf{radial} coefficients (symmetric about the centre), the $p_i$ \textbf{tangential} ones (from a slightly tilted lens). Our simulated phone has $k_1=0.06$, $k_2=-0.12$.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.85]
+\foreach \i in {-2,...,2}{\draw[gray] (\i*0.6,-1.2) -- (\i*0.6,1.2); \draw[gray] (-1.2,\i*0.6) -- (1.2,\i*0.6);}
+\node[below,font=\small] at (0,-1.4) {no distortion};
+\begin{scope}[xshift=4cm]
+\foreach \i in {-2,...,2}{
+ \draw[blue!60!black,domain=-1.2:1.2,samples=20,smooth] plot ({\i*0.6*(1+0.12*(\i*0.6*\i*0.6+\x*\x))},{\x*(1+0.12*(\i*0.6*\i*0.6+\x*\x))});
+ \draw[blue!60!black,domain=-1.2:1.2,samples=20,smooth] plot ({\x*(1+0.12*(\i*0.6*\i*0.6+\x*\x))},{\i*0.6*(1+0.12*(\i*0.6*\i*0.6+\x*\x))});}
+\node[below,font=\small] at (0,-1.6) {pincushion};
+\end{scope}
+\begin{scope}[xshift=8cm]
+\foreach \i in {-2,...,2}{
+ \draw[red!60!black,domain=-1.2:1.2,samples=20,smooth] plot ({\i*0.6*(1-0.1*(\i*0.6*\i*0.6+\x*\x))},{\x*(1-0.1*(\i*0.6*\i*0.6+\x*\x))});
+ \draw[red!60!black,domain=-1.2:1.2,samples=20,smooth] plot ({\x*(1-0.1*(\i*0.6*\i*0.6+\x*\x))},{\i*0.6*(1-0.1*(\i*0.6*\i*0.6+\x*\x))});}
+\node[below,font=\small] at (0,-1.4) {barrel};
+\end{scope}
+\end{tikzpicture}
+\end{center}
+
+Undistorting an image (\texttt{cv2.undistort}) inverts the model so that the result obeys the pinhole equation. We undistort the phone frames before giving them to MapAnything, because it assumes a pinhole camera.
+
+\section{Calibration: how to measure $K$ and the distortion}
+\subsection{Zhang's method in words}
+Print a flat pattern of known geometry (a checkerboard, or a ChArUco board, a checkerboard with ArUco codes so every corner is identified). Photograph it 20--40 times at different positions and tilts, covering the whole image. For each photo:
+\begin{enumerate}[nosep]
+\item detect the corners to sub-pixel precision;
+\item because the board is flat, the map from board coordinates to pixels is a \textbf{homography} $H=K[\bm r_1\ \bm r_2\ \bm t]$ (a $3\times3$ matrix; the third rotation column drops out because the board has $Z=0$);
+\item since $\bm r_1,\bm r_2$ are perpendicular unit vectors, each homography gives two equations on $K$. Three or more views determine $K$.
+\end{enumerate}
+Finally, a non-linear least-squares refinement (Chapter~\ref{ch:opt}) adjusts $K$, the distortion and all board poses together to minimise the \textbf{reprojection error}.
+
+\subsection{Reprojection error: the quality number}
+The RMS distance between detected corners and where the calibrated model projects them should be about 0.1--0.3\,px for a good calibration. Larger values mean blur, a non-flat board, too few tilted views, or a wrong model.
+
+\begin{inproject}
+\texttt{tools/calibrate\_intrinsics.py} implements this with a $9\times12$ ChArUco board (\texttt{DICT\_5X5\_100}); the protocol asks for an RMS below 0.3\,px for the CCTV. For the phone, the pipeline instead lets COLMAP \textbf{self-calibrate} the focal length during bundle adjustment, which proved as good as a perfect calibration (Chapter~\ref{ch:syst}).
+\end{inproject}
+
+\begin{pitfall}
+Calibration is only valid for the focus, zoom and resolution it was done at. Phones refocus automatically and stabilise images (OIS/EIS), which changes the effective intrinsics frame by frame. Lock focus, and turn stabilisation off when possible.
+\end{pitfall}
+
+\begin{takeaways}
+Lenses distort; the Brown--Conrady model corrects it. Calibration (Zhang) estimates $K$ and distortion from views of a flat pattern; the reprojection RMS measures its quality. Never trust a fixed focal length you have not verified; self-calibration in BA is safer.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{What one camera can and cannot measure}
+\label{ch:onecam}
+
+\section{The size--distance ambiguity}
+Projection divides by depth. Scale a point's camera-frame coordinates by any $\lambda>0$: $u=fX_c/Z_c=f(\lambda X_c)/(\lambda Z_c)$. The pixel is unchanged.
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth]
+\fill (0,0) circle (2pt) node[left,font=\small]{camera};
+\draw[gray] (0,0) -- (8,1.6); \draw[gray] (0,0) -- (8,-0.4);
+\draw[very thick,red] (2,0.4) -- (2,-0.1); \node[below,font=\small] at (2,-0.2) {small, near};
+\draw[very thick,blue] (6,1.2) -- (6,-0.3); \node[below,font=\small] at (6,-0.4) {large, far};
+\end{tikzpicture}
+\end{center}
+
+\textbf{One image cannot tell a small near object from a large far one.} A single camera gives each point's ray, not its position on the ray.
+
+\begin{intuition}
+A camera measures \emph{angles}, not lengths. To get a length you need something metric in addition: a known distance, a known plane, a known object size, or a second viewpoint at a known distance from the first.
+\end{intuition}
+
+\section{Breaking the ambiguity with a known plane}
+If a point is known to lie on a plane (the floor, the table), intersect its ray with the plane (Equation~\eqref{eq:rayplane}). Let the ray meet the plane at \textbf{grazing angle} $\alpha$ (angle between ray and plane). A lateral error $\sigma_\perp$ perpendicular to the ray gets stretched along the plane by $1/\sin\alpha$:
+\begin{equation}
+\sigma_{\text{plane}}\approx\frac{Z\sigma_u}{f\sin\alpha}.
+\end{equation}
+\begin{center}
+\begin{tikzpicture}[>=Stealth]
+\draw[thick] (-0.5,0) -- (7,0) node[right,font=\small]{table};
+\fill (0,2.2) circle (2pt) node[above,font=\small]{CCTV};
+\draw[gray] (0,2.2) -- (5,0); \draw[gray,dashed] (0,2.2) -- (6,0);
+\draw[<->,red,thick] (5,-0.25) -- (6,-0.25) node[midway,below,font=\small]{error on the table};
+\draw (4.3,0) arc (180:156:0.7); \node[font=\small] at (3.85,0.17) {$\alpha$};
+\end{tikzpicture}
+\end{center}
+A ceiling-mounted CCTV looking down at the table at about $30^\circ$ has $1/\sin\alpha\approx2$; a low camera at $10^\circ$ has $1/\sin\alpha\approx6$. This is \textbf{single-view metrology} (Criminisi, Reid and Zisserman, 2000): with a known ground plane, one calibrated camera measures footprints and, through vertical lines, heights.
+
+\begin{inproject}
+\texttt{cctv\_mono} in \texttt{levelA.py} fits a box (centre, yaw, $L,W,H$) to the CCTV pixels of its visible corners, with the bottom on the known table plane. It reaches 1.19\,mm mean error but 4.2\,mm in the worst 5\% of cases, and only 15\% of trials have all three dimensions within 1\,mm (report v0.1, A0). Two CCTVs in stereo improve this only to 0.85\,mm.
+\end{inproject}
+
+\section{Pose from a known target (PnP)}
+\label{sec:pnp}
+If the camera sees an object of known geometry (a square marker of side $S$ with four known corners), we can solve for the camera's pose relative to it: the $(R,\bm t)$ that best reprojects the known 3-D corners onto their detected pixels. This is the \textbf{Perspective-n-Point} (PnP) problem. With four coplanar points it has a closed-form solution (IPPE); with more points an iterative least-squares refinement (\texttt{solvePnPRefineLM}).
+
+\subsection{Precision: sideways versus depth}
+The precision of PnP differs enormously by direction:
+\begin{itemize}
+\item \textbf{lateral} (across the ray): Equation~\eqref{eq:lateral}, sub-millimetre for the CCTV tracking a cube;
+\item \textbf{depth} (along the ray): the only depth cue is the marker's apparent size $s=fS/Z$ pixels. From Chapter~\ref{ch:prob}, $\sigma_Z/Z=\sigma_s/s$, and a side length measured between two corners has $\sigma_s\approx\sqrt2\sigma_u$, so
+\begin{equation}
+\sigma_Z\approx\frac{\sqrt2\,Z^2\sigma_u}{fS}.
+\label{eq:pnpdepth}
+\end{equation}
+\end{itemize}
+Depth error grows with the \emph{square} of distance.
+
+\begin{example}[The CCTV tracking the phone's cube]
+$S=80$\,mm marker at $Z=3.6$\,m on the 4K CCTV ($f=1759$): $s\approx39$\px. With $\sigma_u=0.3$\px, $\sigma_\perp=0.6$\,mm but $\sigma_Z\approx\sqrt2\cdot3600^2\cdot0.3/(1759\cdot80)\approx39$\,mm. \textbf{Depth is about 60 times worse than the sideways position.} The uncertainty is a needle 0.6\,mm wide and 39\,mm long, pointing at the CCTV.
+\end{example}
+
+\subsection{The planar-pose ambiguity}
+For a small, nearly face-on square, two different tilts reproject almost equally well, like a coin seen from far away tilted slightly left or slightly right (Schweighofer and Pinz 2006; IPPE, Collins and Bartoli 2014). A solver may pick the wrong one, moving the estimated camera position by centimetres to decimetres.
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth]
+\fill (0,0) circle (2pt) node[left,font=\small]{CCTV};
+\draw[gray] (0,0) -- (6,0.5); \draw[gray] (0,0) -- (6,-0.5);
+\draw[very thick,blue] (6,0.5) -- (6.35,-0.5);
+\draw[very thick,red,dashed] (6.35,0.5) -- (6,-0.5);
+\node[right,font=\small,align=left] at (6.6,0) {two tilts, nearly\\the same image};
+\end{tikzpicture}
+\end{center}
+
+Seeing two faces of a cube at once removes the ambiguity; with only one face visible, robust rejection over many frames handles it (Chapter~\ref{ch:scale}).
+
+\section{The lesson for the project}
+The CCTV, alone, has a 2\,mm pixel and no depth. It can locate things \emph{sideways} very well, but it cannot measure an object to a millimetre on its own. Its strength is different: it is \emph{fixed} and \emph{calibrated in metres}, so everything it sees is in one metric room frame. Chapter~\ref{ch:scale} turns that strength into scale.
+
+\begin{exercise}
+\begin{enumerate}[nosep]
+\item Double the cube's marker size from 80 to 160\,mm. What happens to the CCTV's depth error?
+\item Halve the distance from 3.6\,m to 1.8\,m. What happens?
+\end{enumerate}
+\answer{(1) It halves ($\propto1/S$). (2) It drops by a factor of 4 ($\propto Z^2$); the lateral error only halves.}
+\end{exercise}
+
+\begin{takeaways}
+One image cannot fix distance. A known plane fixes it at the cost of a $1/\sin\alpha$ stretch. PnP on a known marker gives sub-millimetre sideways position but depth errors of centimetres at room distances, growing as $Z^2/(fS)$. Small planar markers can flip between two tilts.
+\end{takeaways}

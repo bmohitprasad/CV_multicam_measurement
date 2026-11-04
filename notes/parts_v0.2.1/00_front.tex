@@ -1,0 +1,111 @@
+\begin{tcolorbox}[colback=gray!5,colframe=gray!60!black,title=How to use these notes,fonttitle=\bfseries]
+These notes teach, \textbf{starting from nothing}, every idea the multi-camera measurement project uses. You do not need prior computer vision. You need school mathematics (algebra, a little trigonometry, the idea of a derivative), and the notes build everything else as they go.
+
+The research report says \emph{what we did and found}. These notes say \emph{why it works, where the numbers come from, and what the mathematics means}.
+
+\textbf{Reading order.}
+\begin{itemize}[nosep]
+\item Part I: the mathematical toolkit, from vectors and matrices to rotations.
+\item Part II: probability, statistics and optimisation, from averages to bundle-adjustment solvers.
+\item Parts III--IV: one camera, then two or more cameras.
+\item Part V: structure-from-motion and bundle adjustment.
+\item Parts VI--VII: the heart of the project, which is where the true size (``metric scale'') comes from, and the marker-corner bias we discovered.
+\item Parts VIII--IX: turning 3-D points into length, breadth and height; untextured objects; rolling shutter.
+\item Part X: learned (neural-network) 3-D reconstruction, including our MapAnything test.
+\item Part XI: the simulator and the statistics used to evaluate everything.
+\item Part XII: your questions.
+\end{itemize}
+Each chapter starts simple and ends at the level of the research report. If a chapter gets too deep, skip to its \emph{Key takeaways} box and continue; nothing later depends on the hardest derivations.
+
+\textbf{Boxes.}
+\textcolor{purple!45!black}{\textbf{From scratch}} explains a basic idea for a complete beginner.
+\textcolor{blue!45!black}{\textbf{Intuition}} gives the idea in plain words.
+\textcolor{green!40!black}{\textbf{In our project}} points to the exact code or result.
+\textcolor{red!50!black}{\textbf{Common pitfall}} marks mistakes that reviewers catch.
+\textcolor{yellow!45!black}{\textbf{Check your understanding}} has short exercises, with answers.
+\textcolor{gray!55!black}{\textbf{Key takeaways}} closes each chapter.
+\textcolor{orange!60!black}{\textbf{Your question}} records a question you asked.
+
+\textbf{Versioning.} The minor number follows the research report: notes v0.2 goes with report v0.2. Each question you ask in between adds a patch version (v0.2.1, v0.2.2, \dots). Old versions are never overwritten.
+\end{tcolorbox}
+
+\section*{Version history}
+\begin{tabularx}{\linewidth}{@{}llY@{}}
+\toprule
+Version & Date & Changes\\
+\midrule
+0.1 & 4 Nov 2026 & First version, matching report v0.1 (19 pages).\\
+0.2 & 4 Nov 2026 & Matches report v0.2. Silhouette dimensioning, rolling shutter, ray picking for the real pipeline (21 pages).\\
+0.2.1 & 4 Nov 2026 & \textbf{Complete rewrite as a from-scratch textbook}, at your request. Every topic now starts at the basics: vectors, matrices, rotations, derivatives, probability, least squares, digital images, the pinhole camera, calibration, epipolar geometry, features and matching, RANSAC, SfM, bundle adjustment (with a worked Schur example), fiducial markers, Procrustes/Umeyama, error budgets, plane fitting, morphology, signed distance functions, visual hulls, rolling shutter (including why our RS-BA is degenerate), the simulator and evaluation statistics. New Part X on learned 3-D reconstruction (neural networks, transformers, DINOv2, DUSt3R/VGGT/MapAnything) with our MapAnything-vs-COLMAP comparison on 26 rendered scenes. Exercises with answers and key takeaways in every chapter. Part XII records three new questions.\\
+\bottomrule
+\end{tabularx}
+
+\tableofcontents
+
+%=====================================================================
+\chapter*{Prologue: the project in one picture}
+\addcontentsline{toc}{chapter}{Prologue: the project in one picture}
+%=====================================================================
+
+\section*{The question}
+A room has a camera fixed high in one corner, like a CCTV camera, that sees the whole room. A person walks around an object (a box, a tin, a parcel) holding a phone or webcam. \textbf{Can these two cameras together measure the object's length, breadth and height to within one millimetre?}
+
+\begin{center}
+\begin{tikzpicture}[scale=1.05,>=Stealth]
+% room floor (perspective-ish)
+\draw[gray!60,thick] (0,0) -- (9,0) -- (10.5,2.6) -- (1.5,2.6) -- cycle;
+\draw[gray!40] (0,0) -- (0,4.2); \draw[gray!40] (1.5,2.6) -- (1.5,6.0); \draw[gray!40] (0,4.2) -- (1.5,6.0);
+% CCTV
+\fill[black!80] (0.55,4.75) rectangle (1.15,5.05);
+\node[above left,font=\small] at (1.15,5.1) {CCTV (fixed, 4K)};
+% CCTV view cone
+\draw[blue!50,dashed] (0.85,4.8) -- (9.3,0.2);
+\draw[blue!50,dashed] (0.85,4.8) -- (10.2,2.4);
+% table
+\draw[brown!60!black,thick,fill=brown!15] (4.1,1.0) -- (7.4,1.0) -- (7.9,1.9) -- (4.6,1.9) -- cycle;
+% box
+\draw[thick,fill=orange!35] (5.3,1.25) -- (6.3,1.25) -- (6.3,1.95) -- (5.3,1.95) -- cycle;
+\draw[thick,fill=orange!20] (5.3,1.95) -- (6.3,1.95) -- (6.55,2.25) -- (5.55,2.25) -- cycle;
+\draw[thick,fill=orange!50] (6.3,1.25) -- (6.55,1.55) -- (6.55,2.25) -- (6.3,1.95) -- cycle;
+\node[font=\small] at (5.8,1.55) {object};
+% orbit
+\draw[green!50!black,thick,->] (5.9,1.7) ellipse (2.1 and 0.85);
+% phone
+\fill[black] (7.75,2.35) rectangle (8.05,2.85);
+\fill[red!70] (7.8,2.95) rectangle (8.0,3.15);
+\node[right,font=\small,align=left] at (8.35,2.75) {phone + small\\ marker cube};
+\draw[->,red!60,thin] (0.85,4.8) -- (7.85,3.05);
+\node[font=\small,green!40!black] at (3.0,0.55) {the person walks all the way round};
+\end{tikzpicture}
+\end{center}
+
+\section*{The answer in four sentences}
+\begin{enumerate}[nosep]
+\item The CCTV is too far away to be precise: one of its pixels covers about 2\,mm of the object, and one fixed view cannot see depth (Chapter~\ref{ch:onecam}).
+\item The phone is close and sees the object from all sides, so it recovers the object's \emph{shape} to a fraction of a millimetre, but a camera that only takes pictures can never know the absolute \emph{size} of anything (Chapter~\ref{ch:sfm}).
+\item So the roles are reversed from the first intuition: the CCTV supplies the one missing number, the \emph{scale}, by watching a small marker cube clamped to the phone many times as it moves (Chapter~\ref{ch:scale}).
+\item Combined in one optimisation (a joint bundle adjustment), the simulation measured every dimension of 18 out of 18 boxes to within 1\,mm, with typical errors of 0.2--0.3\,mm, \emph{provided} a handful of systematic errors are controlled (Chapters~\ref{ch:scale}--\ref{ch:markers}).
+\end{enumerate}
+
+\section*{A map of the ideas}
+\begin{center}
+\begin{tikzpicture}[node distance=0.55cm and 0.6cm,
+  b/.style={draw,rounded corners,align=center,font=\small,minimum height=0.9cm,text width=3.0cm,fill=#1},
+  b/.default=white,>=Stealth]
+\node[b=blue!8] (img) {phone images\\(Ch.~\ref{ch:image}--\ref{ch:calib})};
+\node[b=blue!8,right=of img] (feat) {features \& matches\\(Ch.~\ref{ch:features})};
+\node[b=blue!8,right=of feat] (sfm) {SfM: shape, no scale\\(Ch.~\ref{ch:sfm})};
+\node[b=red!8,below=of img] (cctv) {CCTV frames\\(Ch.~\ref{ch:onecam})};
+\node[b=red!8,right=of cctv] (aruco) {cube markers\\(Ch.~\ref{ch:markers})};
+\node[b=green!10,right=of aruco] (fuse) {scale \& frame:\\joint BA (Ch.~\ref{ch:scale})};
+\node[b=orange!12,below=of fuse] (pts) {metric 3-D points};
+\node[b=orange!12,left=of pts] (fit) {plane, segment,\\box fit (Ch.~\ref{ch:dims})};
+\node[b=yellow!15,left=of fit] (out) {$L$, $W$, $H$ in mm};
+\draw[->] (img) -- (feat); \draw[->] (feat) -- (sfm); \draw[->] (sfm) -- (fuse);
+\draw[->] (cctv) -- (aruco); \draw[->] (aruco) -- (fuse);
+\draw[->] (fuse) -- (pts); \draw[->] (pts) -- (fit); \draw[->] (fit) -- (out);
+\end{tikzpicture}
+\end{center}
+
+\section*{The one number to remember}
+A millimetre on a 300\,mm box is $1/300\approx0.33\%$. Every source of error that scales with size (the scale factor, a focal length, a printed marker's size) must be below about $0.3\%$, and every error that does not (pixel noise, fitting) must be below a few tenths of a millimetre. Most of these notes are about how to achieve both, and how to prove we have.

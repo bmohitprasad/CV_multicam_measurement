@@ -1,0 +1,77 @@
+\documentclass[11pt,a4paper,openany]{report}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools,bm}
+\usepackage{booktabs,tabularx,array,multirow}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,decorations.pathreplacing,patterns,shapes.geometric,fit,backgrounds}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{titlesec}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+
+\newcommand{\notesversion}{0.2.1}
+\newcommand{\notesdate}{4 November 2026}
+\newcommand{\reportref}{0.2}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Var}{\mathrm{Var}}
+\newcommand{\Cov}{\mathrm{Cov}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\mm}{\ensuremath{\,\mathrm{mm}}}
+\newcommand{\px}{\ensuremath{\,\mathrm{px}}}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\diag}{\operatorname{diag}}
+\newcommand{\argmin}{\operatorname*{arg\,min}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+\titleformat{\chapter}[hang]{\Huge\bfseries}{\thechapter\hspace{0.6em}\textcolor{gray!60}{|}\hspace{0.6em}}{0pt}{\Huge\bfseries}
+\titlespacing*{\chapter}{0pt}{-10pt}{18pt}
+
+\theoremstyle{plain}
+\newtheorem{proposition}{Proposition}[chapter]
+\newtheorem{theorem}[proposition]{Theorem}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[chapter]
+\newtheorem{example}{Worked example}[chapter]
+
+\newtcolorbox{intuition}{colback=blue!4,colframe=blue!45!black,title=Intuition,fonttitle=\bfseries\small,breakable}
+\newtcolorbox{inproject}{colback=green!4,colframe=green!40!black,title=In our project,fonttitle=\bfseries\small,breakable}
+\newtcolorbox{pitfall}{colback=red!4,colframe=red!50!black,title=Common pitfall,fonttitle=\bfseries\small,breakable}
+\newtcolorbox{query}[1]{colback=orange!5,colframe=orange!60!black,title={Your question: #1},fonttitle=\bfseries\small,breakable}
+\newtcolorbox{takeaways}{colback=gray!6,colframe=gray!55!black,title=Key takeaways,fonttitle=\bfseries\small,breakable}
+\newtcolorbox{exercise}{colback=yellow!6,colframe=yellow!45!black,title=Check your understanding,fonttitle=\bfseries\small,breakable}
+\newtcolorbox{beginner}{colback=purple!4,colframe=purple!45!black,title=From scratch,fonttitle=\bfseries\small,breakable}
+\newcommand{\answer}[1]{\par\smallskip{\small\textit{Answer.} #1}}
+
+\title{\textbf{Theory Notes}\\[0.4em]
+\large From the very basics to the research frontier:\\ the mathematics and ideas behind\\
+\emph{Millimetre-Level Object Dimensioning with a Fixed Room Camera and a Hand-Held Camera}}
+\author{B. Mohit Prasad\\ \small PhD Scholar, CSE, NIT Rourkela}
+\date{Notes version \notesversion\ \textperiodcentered\ \notesdate\ \textperiodcentered\ matches research report v\reportref}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\input{parts_v0.2.1/00_front}
+\input{parts_v0.2.1/01_math}
+\input{parts_v0.2.1/02_prob_opt}
+\input{parts_v0.2.1/03_camera}
+\input{parts_v0.2.1/04_multiview}
+\input{parts_v0.2.1/05_sfm_ba}
+\input{parts_v0.2.1/06_scale}
+\input{parts_v0.2.1/07_markers}
+\input{parts_v0.2.1/08_dimensions}
+\input{parts_v0.2.1/09_silhouette_rs}
+\input{parts_v0.2.1/10_learned}
+\input{parts_v0.2.1/11_sim_eval}
+\input{parts_v0.2.1/12_questions}
+
+\end{document}

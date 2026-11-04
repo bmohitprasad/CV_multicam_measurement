@@ -1,0 +1,235 @@
+%=====================================================================
+\part{Uncertainty and optimisation}
+%=====================================================================
+
+\chapter{Probability and statistics for measurement}
+\label{ch:prob}
+
+\begin{beginner}
+Every measurement is a little wrong, and wrong in a slightly different way each time. Probability is the language for ``a little wrong in a random way''. We model a measurement as the truth plus a \textbf{random error}, and describe the error by its typical size.
+\end{beginner}
+
+\section{Random variables, mean and variance}
+A \textbf{random variable} $e$ is a quantity whose value comes out differently each time, according to some distribution. Its \textbf{mean} (expected value) $\E[e]$ is the long-run average. Its \textbf{variance} $\Var(e)=\E[(e-\E e)^2]$ is the average squared deviation from the mean, and its \textbf{standard deviation} $\sigma=\sqrt{\Var}$ is the typical size of a deviation, in the same units as $e$.
+
+From a sample $e_1,\dots,e_n$ we estimate them by the sample mean $\bar e=\frac1n\sum e_i$ and sample standard deviation $s=\sqrt{\frac1{n-1}\sum(e_i-\bar e)^2}$.
+
+\section{The Gaussian (normal) distribution}
+The bell curve $\mathcal N(\mu,\sigma^2)$ has density
+\begin{equation}
+p(e)=\frac{1}{\sqrt{2\pi}\sigma}\exp\!\Big(-\frac{(e-\mu)^2}{2\sigma^2}\Big).
+\end{equation}
+About 68\% of values fall within $\pm1\sigma$ of the mean, 95\% within $\pm2\sigma$ (more exactly $1.96\sigma$), 99.7\% within $\pm3\sigma$.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=10cm,height=4.2cm,axis lines=left,xlabel={$e/\sigma$},ylabel={$p$},ytick=\empty,xtick={-3,-2,-1,0,1,2,3},domain=-3.6:3.6,samples=120,ymin=0]
+\addplot[fill=blue!15,draw=none,domain=-1:1] {exp(-x^2/2)/sqrt(2*pi)} \closedcycle;
+\addplot[thick,blue!60!black] {exp(-x^2/2)/sqrt(2*pi)};
+\node[font=\small] at (axis cs:0,0.15) {68\%};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\textbf{Why Gaussian?} The \textbf{central limit theorem}: the sum of many small independent effects is approximately Gaussian, whatever each effect's own distribution. Pixel noise is a sum of photon arrivals, electronics noise and quantisation, so it is close to Gaussian. \emph{Wrong feature matches are not}: they are a separate population of large errors (outliers), handled in Section~\ref{sec:robust}.
+
+\section{Averaging: why $\sqrt n$}
+\label{sec:sqrtn}
+Let $e_1,\dots,e_n$ be independent with the same variance $\sigma^2$. Variances of independent quantities add, and scaling by $1/n$ scales the variance by $1/n^2$:
+\begin{equation}
+\Var\Big(\frac1n\sum_ie_i\Big)=\frac1{n^2}\cdot n\sigma^2=\frac{\sigma^2}{n},\qquad \sigma_{\bar e}=\frac{\sigma}{\sqrt n}.
+\end{equation}
+\textbf{Averaging 100 measurements makes the random error 10 times smaller.} This is why the project uses dozens of frames and hundreds of points per face: a 2\,mm-per-pixel CCTV can still pin a quantity down to a fraction of a millimetre if it measures it often enough, \emph{as long as the errors are independent and unbiased}.
+
+\section{Bias and the two kinds of error}
+\label{sec:bias}
+For an estimate $\hat\theta$ of a true value $\theta$, the mean squared error splits exactly into two parts:
+\begin{equation}
+\E[(\hat\theta-\theta)^2]=\underbrace{(\E\hat\theta-\theta)^2}_{\text{bias}^2}+\underbrace{\Var(\hat\theta)}_{\text{variance}} .
+\end{equation}
+\textit{Proof.} Write $\hat\theta-\theta=(\hat\theta-\E\hat\theta)+(\E\hat\theta-\theta)$, square, and take the mean; the cross term vanishes because $\E[\hat\theta-\E\hat\theta]=0$.
+
+\textbf{Random errors} (pixel noise) form the variance; they shrink as $1/\sqrt n$. \textbf{Systematic errors} (a wrong focal length, a mis-printed marker, a biased corner detector) form the bias; they are the same in every measurement, so \emph{averaging does nothing to them}.
+
+\begin{intuition}
+To reach millimetre accuracy: first make the random error small by collecting many observations; then hunt down every systematic error, because it is what remains. Most of this project is the second step, and the ArUco corner bias (Chapter~\ref{ch:markers}) is the clearest example.
+\end{intuition}
+
+\section{Several variables: covariance}
+For a random vector $\bm e$ (say, the 3-D error of a measured point), the \textbf{covariance matrix} $\Sigma=\E[(\bm e-\E\bm e)(\bm e-\E\bm e)^\top]$ holds the variances on its diagonal and the covariances (how two components vary together) off the diagonal. Its eigenvectors and eigenvalues describe an \textbf{error ellipsoid}: the axes are the directions of largest and smallest uncertainty, with standard deviations equal to the square roots of the eigenvalues.
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth]
+\fill[black!80] (0,0) rectangle (0.5,0.3); \node[below,font=\small] at (0.25,-0.05) {camera};
+\draw[dashed,gray] (0.5,0.15) -- (7.5,0.15);
+\draw[thick,blue,fill=blue!12] (6,0.15) ellipse (1.3 and 0.18);
+\node[above,font=\small,align=center] at (6,0.4) {uncertainty of a point\\seen by one camera:\\long along the ray, thin across};
+\end{tikzpicture}
+\end{center}
+
+\begin{intuition}
+For a camera, the ellipsoid of a measured position is a long, thin ``needle'' along the line of sight: sideways is well measured, depth is not. Chapter~\ref{ch:onecam} quantifies this, and Chapter~\ref{ch:scale} shows that the needle's orientation decides how well the CCTV fixes the scale.
+\end{intuition}
+
+\section{Error propagation}
+\label{sec:prop}
+If $y=g(x)$ and $x$ has a small error with standard deviation $\sigma_x$, linearisation (Chapter~\ref{ch:calculus}) gives $\delta y\approx g'(x)\,\delta x$, so
+\begin{equation}
+\sigma_y\approx|g'(x)|\,\sigma_x .
+\end{equation}
+For vectors, $\bm y=\bm g(\bm x)$ with Jacobian $J$:
+\begin{equation}
+\Sigma_y\approx J\,\Sigma_x\,J^\top .
+\label{eq:prop}
+\end{equation}
+\textbf{Sum of independent errors.} If $y=x_1+x_2$ with independent errors, $\sigma_y=\sqrt{\sigma_1^2+\sigma_2^2}$ (``in quadrature''). Independent errors partly cancel, so they add less than linearly. Systematic errors do not cancel; when they share a cause, they add linearly.
+
+\begin{example}[Depth from apparent size]
+A marker of true side $S$ appears $s=fS/Z$ pixels wide, so $Z=fS/s$. Then $dZ/ds=-fS/s^2=-Z/s$, hence $\sigma_Z/Z=\sigma_s/s$: \textbf{the relative depth error equals the relative size error}. A 39\,px marker measured to 0.4\,px is 1\% uncertain in size, so 1\% uncertain in depth: 36\,mm at 3.6\,m. This one line explains why the CCTV cannot measure depth well (Chapter~\ref{ch:onecam}).
+\end{example}
+
+\section{Maximum likelihood is least squares}
+\label{sec:mle}
+Suppose measurements $\bm z_i=h_i(\bm\theta)+\bm e_i$ depend on unknowns $\bm\theta$ through a known model $h_i$, with independent Gaussian errors $\bm e_i\sim\mathcal N(0,\sigma_i^2I)$. The probability (likelihood) of the observed data is the product of Gaussians; its logarithm is
+\begin{equation}
+\log p=-\frac12\sum_i\frac{\|\bm z_i-h_i(\bm\theta)\|^2}{\sigma_i^2}+\text{const}.
+\end{equation}
+So the \textbf{most likely} $\bm\theta$ minimises the \textbf{weighted sum of squared residuals}
+\begin{equation}
+\mathcal L(\bm\theta)=\sum_i\Big\|\frac{\bm z_i-h_i(\bm\theta)}{\sigma_i}\Big\|^2 .
+\end{equation}
+Dividing each residual by its own $\sigma_i$ is what lets a 0.35\,px CCTV observation and a 0.7\,px phone observation be combined correctly in one problem: each speaks with a weight equal to how much we trust it.
+
+\section{Information adds: the Cram\'er--Rao bound}
+\label{sec:fisher}
+Near the solution, the uncertainty of the maximum-likelihood estimate is
+\begin{equation}
+\Cov(\hat{\bm\theta})\approx\big(J^\top\Sigma^{-1}J\big)^{-1},
+\end{equation}
+the inverse of the \textbf{Fisher information} $\mathcal I=J^\top\Sigma^{-1}J$. No unbiased estimator can do better (the Cram\'er--Rao bound). Information from independent sources \emph{adds}: $\mathcal I_{\text{total}}=\mathcal I_{\text{phone}}+\mathcal I_{\text{CCTV}}$. This is the formal reason fusion helps: the phone has no information about scale, the CCTV has some; the sum has enough.
+
+\section{Robust statistics: outliers}
+\label{sec:robust}
+Real data contain \textbf{outliers}: values from a different process (a wrong feature match; a marker pose that flipped). One outlier can wreck a mean or a least-squares fit, because squaring gives large errors enormous weight.
+
+\begin{itemize}
+\item The \textbf{median} (middle value) ignores how extreme the extremes are. Up to half the data can be outliers before it breaks.
+\item The \textbf{median absolute deviation} $\mathrm{MAD}=\mathrm{median}|e_i-\mathrm{median}(e)|$ is a robust spread. For Gaussian data, $1.4826\cdot\mathrm{MAD}\approx\sigma$. We use it to estimate the point scatter of the table (Chapters~\ref{ch:dims} and~\ref{ch:learned}).
+\item \textbf{Trimming}: discard the most extreme few percent before averaging.
+\item \textbf{Robust losses} in optimisation (Chapter~\ref{ch:opt}) reduce the pull of large residuals.
+\end{itemize}
+
+\begin{inproject}
+One flipped marker pose among 50 frames made the scale wrong by 500\,mm in Level A. Iteratively discarding frames whose residual exceeds three times the median (\texttt{umeyama\_robust}) fixed it completely.
+\end{inproject}
+
+\section{Extreme values}
+\label{sec:extreme}
+The \emph{maximum} of $n$ independent $\mathcal N(0,\sigma^2)$ errors does not stay near zero; it grows with $n$:
+\begin{equation}
+\E\Big[\max_{i\le n}e_i\Big]\approx\sigma\sqrt{2\ln n}.
+\end{equation}
+For $n=1000$ that is $3.7\sigma$. \textbf{Any measurement that uses the outermost points is biased outward}, and more points make it worse, not better. That is why the ``extent'' of a point cloud overestimates a box by centimetres, while a fit using all points is accurate (Chapter~\ref{ch:dims}).
+
+\begin{exercise}
+\begin{enumerate}[nosep]
+\item A face position is the mean of 400 points, each with 1\,mm noise. What is its uncertainty?
+\item If those points also share a 0.3\,mm bias, what is the total error?
+\item Two independent errors of 0.3\,mm and 0.4\,mm combine to what?
+\end{enumerate}
+\answer{(1) $1/\sqrt{400}=0.05$\,mm. (2) About 0.3\,mm: the bias does not average away, and it dominates. (3) $\sqrt{0.09+0.16}=0.5$\,mm.}
+\end{exercise}
+
+\begin{takeaways}
+Random errors average down as $1/\sqrt n$; systematic errors do not average at all. Errors propagate through Jacobians; independent errors add in quadrature. Least squares is maximum likelihood under Gaussian noise; information from independent sources adds. Outliers need robust methods; extremes of many points are biased outward.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Optimisation: finding the best-fitting unknowns}
+\label{ch:opt}
+
+\section{The problem}
+Almost every step of the pipeline (camera calibration, PnP, bundle adjustment, plane fitting, box fitting, silhouette fitting) has the same form: find unknowns $\bm\theta$ that make a model agree with data, i.e.
+\begin{equation}
+\min_{\bm\theta}\ \tfrac12\|\bm r(\bm\theta)\|^2,
+\end{equation}
+where $\bm r$ is the vector of (weighted) \textbf{residuals}, the mismatches between prediction and measurement. When $\bm r$ is linear in $\bm\theta$, the normal equations (Chapter~\ref{ch:matrices}) solve it in one step. Camera models divide by depth and rotate, so $\bm r$ is non-linear and we iterate.
+
+\section{Gauss--Newton}
+At the current estimate $\bm\theta$, linearise: $\bm r(\bm\theta+\bm\delta)\approx\bm r+J\bm\delta$. Minimising $\|\bm r+J\bm\delta\|^2$ over $\bm\delta$ is a linear least-squares problem with normal equations
+\begin{equation}
+J^\top J\,\bm\delta=-J^\top\bm r .
+\label{eq:gn}
+\end{equation}
+Take the step, recompute $\bm r$ and $J$, repeat. Near the solution, Gauss--Newton converges very fast (roughly doubling the number of correct digits each step when residuals are small).
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=9cm,height=4.5cm,axis lines=left,xlabel={$\theta$},ylabel={cost},ytick=\empty,xtick=\empty,domain=0:4,samples=80,ymin=0]
+\addplot[thick,blue!60!black] {(x-2.6)^2*(0.3+0.15*x)+0.2};
+\addplot[dashed,red,domain=0.3:2.8] {(0.8-2.6)^2*(0.3+0.12)+0.2 + 2*(0.8-2.6)*(0.42)*(x-0.8) + 0.42*(x-0.8)^2};
+\node[circle,fill=black,inner sep=1.3pt,label={above:{\scriptsize start}}] at (axis cs:0.8,1.56) {};
+\node[font=\scriptsize,red] at (axis cs:1.2,0.45) {local quadratic model};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\section{Levenberg--Marquardt}
+Far from the solution, the linear model can be poor and a full Gauss--Newton step can overshoot. \textbf{Levenberg--Marquardt} (LM) adds damping:
+\begin{equation}
+\big(J^\top J+\lambda\,\diag(J^\top J)\big)\bm\delta=-J^\top\bm r .
+\end{equation}
+If a step reduces the cost, accept it and decrease $\lambda$ (trust the model more: Gauss--Newton behaviour). If not, reject it and increase $\lambda$ (take a shorter step closer to steepest descent). Damping also keeps the system solvable when some directions are not determined by the data at all, like the 7 gauge directions of structure-from-motion (Chapter~\ref{ch:sfm}).
+
+\section{Local minima and initialisation}
+Non-linear least squares finds the minimum \emph{nearest the starting point}. A bad start can converge to a wrong local minimum: a camera pose flipped behind the object, a box fitted to the wrong cluster of points. Hence every solver in our pipeline starts from a closed-form or robust estimate (Umeyama alignment before joint BA; a coarse visual hull before silhouette fitting; histogram plane before refined plane).
+
+\section{Robust losses and reweighting}
+To limit the influence of outliers, replace the square by a function $\rho$ that grows more slowly for large residuals:
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+Loss & $\rho(e)$ for residual $e$ & weight $w(e)=\rho'(e)/e$\\
+\midrule
+Squared & $e^2/2$ & $1$\\
+Huber ($k$) & $e^2/2$ if $|e|\le k$, else $k|e|-k^2/2$ & $\min(1,k/|e|)$\\
+Tukey biweight ($c$) & bounded; constant beyond $c$ & $(1-(e/c)^2)^2$ if $|e|<c$, else $0$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Huber is quadratic for small residuals and linear for large ones, so an outlier's pull is bounded but never zero. Tukey gives outliers exactly zero weight (stronger, but it needs a good start).
+
+\textbf{Iteratively reweighted least squares (IRLS).} Compute each residual's weight $w_i$ from the current residuals, solve the \emph{weighted} least-squares problem, recompute the weights, repeat. Our bundle adjustment uses Huber weights with $k=2.5$ (in units of $\sigma$); our local support plane uses Tukey weights with $c=4.685\cdot$ (robust scale).
+
+\section{RANSAC: when most data could be wrong}
+\label{sec:ransac}
+If a large fraction of data are outliers, even robust losses fail without a good start. \textbf{RANSAC} (random sample consensus, Fischler and Bolles 1981):
+\begin{enumerate}[nosep]
+\item pick the minimum number of data points that define a model (3 for a plane; 5 for an essential matrix);
+\item fit the model to them and count the \textbf{inliers}, the points that agree within a threshold;
+\item repeat many times; keep the model with the most inliers; refit it on all its inliers.
+\end{enumerate}
+\textbf{How many trials?} If a fraction $w$ of points are inliers and a model needs $m$ points, one random sample is all-inlier with probability $w^m$. After $N$ trials, the probability that \emph{none} was all-inlier is $(1-w^m)^N$. Requiring this to be at most $1-p$:
+\begin{equation}
+N=\frac{\log(1-p)}{\log(1-w^m)}.
+\end{equation}
+For a plane ($m=3$), $w=0.3$ and $p=0.999$, $N\approx250$.
+
+\begin{pitfall}
+RANSAC finds the model with the \emph{most} support, which is not always the one you want. ``The largest plane'' in our scene was sometimes the textured top of the box, not the table. Chapter~\ref{ch:dims} replaces it with a rule that knows the support is the \emph{lowest} wide plane.
+\end{pitfall}
+
+\section{Sparsity}
+In bundle adjustment, each residual depends on one camera and one point only, so most entries of $J$ are zero. Exploiting this \textbf{sparsity} turns an impossibly large linear system into a small one (the Schur complement, Chapter~\ref{ch:ba}).
+
+\begin{exercise}
+\begin{enumerate}[nosep]
+\item Why does LM increase $\lambda$ after a failed step?
+\item With 50\% inliers, how many RANSAC trials does a 3-point plane need for 99.9\% confidence?
+\end{enumerate}
+\answer{(1) A failed step means the linear model is not trustworthy that far; more damping gives a shorter, safer step. (2) $\log(0.001)/\log(1-0.125)\approx52$.}
+\end{exercise}
+
+\begin{takeaways}
+Fitting is minimising squared residuals. Gauss--Newton solves a linearised version repeatedly; Levenberg--Marquardt adds damping for safety. Solvers find the nearest minimum, so initialise well. Robust losses (Huber, Tukey) via IRLS limit outliers; RANSAC handles heavy contamination; sparsity makes big problems tractable.
+\end{takeaways}
