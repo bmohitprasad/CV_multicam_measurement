@@ -1,0 +1,119 @@
+%=====================================================================
+\part{From a point cloud to length, breadth and height}
+%=====================================================================
+
+\chapter{Measuring an object in a point cloud}
+\label{ch:dims}
+
+After fusion we have thousands of 3-D points in metres, in a room frame with $z$ up. They lie on the table, the walls, the box, other objects. This chapter turns them into three numbers. There are three steps: find the surface the object stands on, cut out the object's points, and fit a shape.
+
+\section{Step 1: the support plane}
+\subsection{Fitting a plane to points}
+Given points $\bm p_1,\dots,\bm p_n$, the best plane (in the least-squares sense, minimising perpendicular distances) passes through their centroid $\bar{\bm p}$, and its normal $\bm n$ minimises $\sum_i(\bm n^\top(\bm p_i-\bar{\bm p}))^2$ subject to $\|\bm n\|=1$. Stack the centred points as rows of a matrix $M$; then the sum is $\|M\bm n\|^2$, minimised by the right singular vector of $M$ with the smallest singular value (Chapter~\ref{ch:matrices}): the direction in which the points spread least.
+
+\subsection{Which plane?}
+The room has many planes: floor, walls, table, the top of the box. ``The plane with the most points'' (plain RANSAC, Chapter~\ref{ch:opt}) is the wrong rule.
+\begin{pitfall}
+A textured box top can hold more SIFT points than a weakly textured table. Our first version picked the box top; a later RANSAC version picked a spurious tilted plane through sparse points. Both gave errors of centimetres.
+\end{pitfall}
+Instead we use what we know: in the gravity-aligned room frame, the support is the \textbf{lowest dense horizontal layer that extends well beyond the object}. The implementation (\texttt{support\_plane} in \texttt{measure.py}) makes a histogram of point heights near the CCTV's ROI, takes the lowest peak whose points span at least 25\,cm horizontally, and fits a plane to the points in that layer.
+
+\subsection{Refining it locally and robustly}
+Height is measured from this plane, so any plane error goes straight into $H$. Two effects biased our first plane by 2--2.6\,mm:
+\begin{enumerate}[nosep]
+\item points at the bottoms of the box's side faces (within 3\,mm of the table) were counted as table, pulling the plane up;
+\item sparse, one-sided table points let the fit tilt by about $0.5^\circ$, which is 2\,mm over 25\,cm.
+\end{enumerate}
+The fix (\texttt{refine\_support\_local}) fits the plane only to table points in an \textbf{annulus} 1.5--25\,cm from the fitted footprint, with Tukey weights (Chapter~\ref{ch:opt}) and a cap of $1^\circ$ on its tilt from vertical.
+
+\section{Step 2: cutting out the object}
+\subsection{Plane coordinates}
+Express every point in coordinates aligned with the support plane: two in-plane coordinates and the height $h=\bm n^\top\bm p-d$ above it. Keep points with $h$ above a small threshold (5\,mm), near the CCTV's ROI.
+
+\subsection{Rasterising and morphology}
+Project those points onto the plane and mark which cells of a 5\,mm grid contain points: a black-and-white \textbf{occupancy image} of the scene's footprints seen from above. Then use \textbf{mathematical morphology}, operations that grow and shrink white regions with a disk-shaped ``structuring element'':
+\begin{itemize}[nosep]
+\item \textbf{dilation}: a cell becomes white if any cell within the disk is white (regions grow, gaps close);
+\item \textbf{erosion}: a cell stays white only if all cells within the disk are white (regions shrink, thin parts vanish);
+\item \textbf{closing} = dilation then erosion: fills gaps narrower than the disk but keeps the outline;
+\item \textbf{opening} = erosion then dilation: removes thin bridges and specks narrower than the disk.
+\end{itemize}
+
+\begin{center}
+\begin{tikzpicture}[scale=0.32]
+\foreach \x/\y in {1/1,1/3,3/2,4/4,2/5,5/1,6/3,5/5,3/6,1/6}{\fill[blue!60] (\x,\y) rectangle (\x+0.9,\y+0.9);}
+\fill[blue!60] (12,1) rectangle (13,1.9);\fill[blue!60] (13,1) rectangle (14,1.9);
+\node[below,font=\small,align=center] at (4,0) {sparse SfM points\\of one box};
+\begin{scope}[xshift=11cm]
+\fill[blue!60] (0.5,0.5) rectangle (7.4,7.4);
+\node[below,font=\small,align=center] at (4,-1) {after closing:\\one region};
+\end{scope}
+\begin{scope}[xshift=22cm]
+\fill[blue!60] (0,0) rectangle (5,7); \fill[blue!60] (8,2) rectangle (12,6); \fill[blue!25] (5,3.2) rectangle (8,3.8);
+\node[below,font=\small,align=center] at (6,0) {dense cloud: box, thin smear,\\neighbour; \emph{opening} cuts the smear};
+\end{scope}
+\end{tikzpicture}
+\end{center}
+
+For COLMAP's sparse points, a 3\,cm closing bridges the gaps between texture-bound points on one object while keeping objects more than 3\,cm apart separate. Then \textbf{connected components} label each separate white region, and the region under (or nearest to) the CCTV's ROI is the object. The CCTV's role here is only ``which object, roughly where'', about 5\,mm of ROI error is plenty.
+
+\begin{inproject}
+For MapAnything's dense clouds (Chapter~\ref{ch:learned}) the rule had to change: a thin smear of mid-height points joined the box to a neighbouring object 15\,cm away, and the closing kept them connected (+265\,mm length). The dense variant only counts cells with at least 3 points and applies a 1\,cm \emph{opening} first, which cuts thin bridges. Different point clouds need different segmentation; the sparse rule was left unchanged for COLMAP results.
+\end{inproject}
+
+\section{Step 3: estimating the dimensions}
+\subsection{Extent (extreme points)}
+The simplest estimate: the minimum-area rectangle around the footprint (found by ``rotating calipers'' on the convex hull) plus the maximum height. It uses only the outermost points, and Chapter~\ref{ch:prob} showed the maximum of $n$ noisy values is biased outward by about $\sigma\sqrt{2\ln n}$: 3.7\,mm per face for 1000 points with 1\,mm noise, before counting outliers.
+\begin{inproject}
+On rendered images the extent was 31\,mm too large on average (report B1, estimators table), even with perfect scale.
+\end{inproject}
+
+\subsection{Trimmed extent}
+Use, say, the 1st and 99th percentiles instead of minimum and maximum. This resists outliers but biases inward by an amount that depends on how densely points cover the edges. Measured: 9\,mm.
+
+\subsection{The signed distance function}
+\begin{beginner}
+For any shape, the \textbf{signed distance function} (SDF) of a point is its distance to the shape's surface, with a sign: positive outside, negative inside, zero exactly on the surface. For a circle of radius $r$ centred at the origin, $\mathrm{sdf}(\bm q)=\|\bm q\|-r$.
+\end{beginner}
+For an axis-aligned box centred at the origin with half-sizes $\bm h=(h_x,h_y,h_z)$, let $\bm d=|\bm q|-\bm h$ (componentwise): $d_k>0$ means the point is outside the slab in direction $k$. Then
+\begin{equation}
+\mathrm{sdf}(\bm q)=\underbrace{\big\|\max(\bm d,\bm 0)\big\|}_{\text{outside: distance to nearest box point}}+\underbrace{\min\big(\max_kd_k,\ 0\big)}_{\text{inside: minus distance to nearest face}} .
+\end{equation}
+\textit{Why.} Outside, only the directions in which the point sticks out count, and Pythagoras combines them (near a corner, all three). Inside, all $d_k<0$, and the nearest face is the one with the largest (least negative) $d_k$.
+
+\subsection{Robust cuboid fit}
+Parameterise the box by its centre on the plane, yaw $\psi$, and $L,W,H$, with the bottom face on the support plane. Transform each object point into the box's coordinates and minimise a robust (Huber) sum of its SDF values. Every point on a face now contributes, so a face's position is known to about $\sigma_p/\sqrt{n_{\text{face}}}$, and a dimension measured between two opposite faces to
+\begin{equation}
+\sigma_L=\sigma_p\sqrt{\frac1{n_1}+\frac1{n_2}} .
+\end{equation}
+With $\sigma_p=1$\,mm and 100 points per face, that is 0.14\,mm.
+\begin{inproject}
+Cuboid fit with the local plane: 0.23--0.31\,mm on the same data where extent gave 31\,mm and trimmed 9\,mm (report B1).
+\end{inproject}
+
+\subsection{Observability and free space}
+A dimension is measured only if \emph{both} opposite faces are seen. If one face is never observed, nothing stops the fitted box from growing in that direction. Our first rendered test, with a 200--300$^\circ$ orbit, had one face with a single point, and the length came out 6\,mm long. Two remedies:
+\begin{enumerate}[nosep]
+\item \textbf{capture protocol}: a full orbit ($\ge300^\circ$);
+\item \textbf{free-space constraint}: table points seen next to the object cannot be under the box (the camera saw through to them), so a penalty for such points lying inside the box's footprint bounds an unseen face.
+\end{enumerate}
+We also report per-face inlier counts, so an unobservable dimension is flagged rather than silently guessed.
+
+\subsection{Other shapes: cylinders and model selection}
+For a vertical cylinder of radius $r$ and height $H$ standing on the plane, write a point's horizontal distance from the axis as $\rho$ and its height as $z$. The SDF is that of a 2-D rectangle in the $(\rho,z)$ half-plane:
+\begin{equation}
+\bm d=\big(\rho-r,\ |z-H/2|-H/2\big),\qquad \mathrm{sdf}=\|\max(\bm d,\bm 0)\|+\min(\max(d_1,d_2),0),
+\end{equation}
+with dimensions reported as $(2r,2r,H)$. To decide between a box and a cylinder, fit both and compare the \textbf{median absolute residual}: the right model explains the surface down to the noise level, the wrong one leaves millimetre-scale residuals everywhere. We choose the cylinder only if its residual is below 0.7 times the box's. In Level B this picked the right shape in 100\% of runs, and cylinders were measured to 0.20--0.26\,mm. Free-form objects would need a mesh and a definition of ``length'', for example the gravity-aligned minimum-volume bounding box, as parcel dimensioners use.
+
+\begin{exercise}
+\begin{enumerate}[nosep]
+\item A point is at $(0.2,0,0)$ relative to the centre of a box with half-sizes $(0.15,0.1,0.07)$. What is its SDF?
+\item Why does fitting all the points beat using the extreme points?
+\end{enumerate}
+\answer{(1) $\bm d=(0.05,-0.1,-0.07)$; outside part $0.05$, inside part $0$: $\mathrm{sdf}=0.05$\,m (5\,cm outside the $+x$ face). (2) The fit averages the noise of hundreds of points per face ($\sigma/\sqrt n$); the extremes \emph{select} the largest noise values, which grow with $n$.}
+\end{exercise}
+
+\begin{takeaways}
+Find the support as the lowest wide horizontal layer, then refine it locally and robustly. Cut out the object by rasterising its footprint and using morphology (closing for sparse points, opening for dense ones). Measure by fitting a box or cylinder through signed distances to all points, never by extreme points, and make sure every face is observed.
+\end{takeaways}

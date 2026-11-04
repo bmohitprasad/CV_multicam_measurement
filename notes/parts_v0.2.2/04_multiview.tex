@@ -1,0 +1,172 @@
+%=====================================================================
+\part{Two and more cameras}
+%=====================================================================
+
+\chapter{Two views: epipolar geometry and triangulation}
+\label{ch:twoview}
+
+\section{Triangulation: where two rays meet}
+If two calibrated cameras with known poses both see the same point, each gives a ray; the point is where the rays meet. With noise they miss each other slightly, so we take the point that best explains both observations.
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth]
+\fill (0,0) circle (2pt) node[below,font=\small]{camera 1};
+\fill (5,0) circle (2pt) node[below,font=\small]{camera 2};
+\draw[blue] (0,0) -- (2.8,3.3); \draw[red] (5,0) -- (2.4,3.4);
+\fill[black] (2.62,3.1) circle (2pt) node[above right,font=\small]{$\bm X$};
+\draw[<->] (0,-0.6) -- (5,-0.6) node[midway,below,font=\small]{baseline $B$};
+\draw (0.5,0.59) arc (50:0:0.7); \draw (2.62,3.1) ++(-130:0.6) arc (-130:-62:0.6);
+\node[font=\scriptsize] at (2.65,2.3) {triangulation angle};
+\end{tikzpicture}
+\end{center}
+
+\textbf{Linear (DLT) triangulation.} Each view $k$ with projection matrix $P_k$ (rows $\bm p_{k1}^\top,\bm p_{k2}^\top,\bm p_{k3}^\top$) and observed pixel $(u_k,v_k)$ gives two linear equations in the homogeneous point $\tilde{\bm X}=(X,Y,Z,1)$:
+\begin{equation}
+u_k\,\bm p_{k3}^\top\tilde{\bm X}-\bm p_{k1}^\top\tilde{\bm X}=0,\qquad v_k\,\bm p_{k3}^\top\tilde{\bm X}-\bm p_{k2}^\top\tilde{\bm X}=0 .
+\end{equation}
+(These come from $u=\bm p_1^\top\tilde{\bm X}/\bm p_3^\top\tilde{\bm X}$ multiplied out.) Stack the equations of all views into $A\tilde{\bm X}=\bm 0$ and take the SVD null vector (Chapter~\ref{ch:matrices}). Then refine by minimising the reprojection error (Gauss--Newton): that is the maximum-likelihood triangulation. \texttt{triangulate\_nview} in \texttt{geometry.py} does exactly this for any number of views; we use it to triangulate the printed table marker's corners.
+
+\textbf{The triangulation angle matters.} When the two rays are nearly parallel (small baseline, far point), a tiny angular error moves their intersection far along the rays. Good triangulation needs rays that meet at a large angle, ideally 30--90$^\circ$.
+
+\section{Stereo depth precision}
+For two parallel cameras a baseline $B$ apart, a point at depth $Z$ appears shifted between the images by the \textbf{disparity} $d=fB/Z$ pixels (similar triangles again). So $Z=fB/d$, and by propagation $|dZ/dd|=fB/d^2=Z^2/(fB)$:
+\begin{equation}
+\sigma_Z=\frac{Z^2}{fB}\,\sigma_d .
+\label{eq:stereo}
+\end{equation}
+Depth error grows with the \emph{square} of distance and falls with baseline. Convergent cameras behave similarly with $B$ replaced by the effective baseline across the viewing direction.
+
+\begin{example}[Two CCTVs in opposite corners]
+Each object corner is about 3.6\,m from both cameras, which are about 6\,m apart with a large convergence angle. Depth then becomes comparable to sideways precision. Stereo removes the size--distance ambiguity, but it cannot beat Equation~\eqref{eq:lateral}: about 1.4\,mm per corner at 0.7\,px. In the report (A0), two CCTVs improve the mean error only from 1.19 to 0.85\,mm, because both are limited by their 2\,mm pixel.
+\end{example}
+
+\section{Epipolar geometry}
+\label{sec:epipolar}
+Before we can triangulate, we must know the cameras' relative pose. Remarkably, it can be estimated from the images alone.
+
+Take two cameras with relative pose $(R,\bm t)$ (camera 2's frame $=R\cdot$camera 1's frame $+\bm t$). A point seen at normalised direction $\bm x_1=K^{-1}\tilde{\bm u}_1$ in camera 1 and $\bm x_2$ in camera 2 satisfies $\lambda_2\bm x_2=\lambda_1R\bm x_1+\bm t$. The three vectors $\bm x_2$, $R\bm x_1$ and $\bm t$ therefore lie in one plane (the \textbf{epipolar plane}). Three vectors are coplanar exactly when $\bm a^\top(\bm b\times\bm c)=0$, which gives the \textbf{epipolar constraint}
+\begin{equation}
+\bm x_2^\top\,E\,\bm x_1=0,\qquad E=[\bm t]_\times R .
+\end{equation}
+$E$ is the \textbf{essential matrix}. In pixels, $\tilde{\bm u}_2^\top F\tilde{\bm u}_1=0$ with the \textbf{fundamental matrix} $F=K^{-\top}EK^{-1}$.
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth]
+\fill (0,0) circle (2pt) node[below,font=\small]{$\bm C_1$}; \fill (6,0) circle (2pt) node[below,font=\small]{$\bm C_2$};
+\fill (3,3.2) circle (2pt) node[above,font=\small]{$\bm X$};
+\fill[blue!8] (0,0) -- (6,0) -- (3,3.2) -- cycle;
+\draw (0,0) -- (6,0); \draw (0,0) -- (3,3.2); \draw (6,0) -- (3,3.2);
+\draw[thick,blue] (0.7,1.6) -- (1.6,0.2) node[below,font=\scriptsize]{image 1};
+\draw[thick,red] (4.4,0.2) -- (5.3,1.6) node[above right,font=\scriptsize]{image 2};
+\node[font=\small] at (3,1.0) {epipolar plane};
+\end{tikzpicture}
+\end{center}
+
+\begin{intuition}
+A pixel in image 1 is a ray. That ray, seen from camera 2, is a \emph{line} in image 2: the \textbf{epipolar line}. The matching point must lie on it. This turns a 2-D search into a 1-D search and, conversely, lets us test whether a proposed match is geometrically consistent.
+\end{intuition}
+
+\textbf{Estimating $E$.} Each correspondence gives one linear equation in the entries of $E$. With five correspondences (the minimum, Nist\'er's 5-point algorithm) or eight (the simpler 8-point algorithm), $E$ can be solved; inside RANSAC (Chapter~\ref{ch:opt}) this also rejects wrong matches. $E$ then decomposes into $R$ and the \emph{direction} of $\bm t$.
+
+\begin{pitfall}
+$E=[\bm t]_\times R$ is unchanged if $\bm t$ is multiplied by any number. \textbf{The length of the baseline cannot be recovered from images.} This is the first appearance of the scale ambiguity that runs through the whole project (Chapter~\ref{ch:sfm}).
+\end{pitfall}
+
+\begin{exercise}
+Two cameras 10\,cm apart ($f=1478$) see a point 0.7\,m away with 0.3\,px disparity error. What is the depth error? What if the baseline is 50\,cm?
+\answer{$0.7^2/(1478\cdot0.1)\cdot0.3\approx1.0$\,mm; with 0.5\,m baseline, 0.2\,mm. Wide baselines give precise depth.}
+\end{exercise}
+
+\begin{takeaways}
+Two rays fix a point; a large triangulation angle makes it precise. Stereo depth error grows as $Z^2/(fB)$. Epipolar geometry ($\bm x_2^\top E\bm x_1=0$) gives the relative pose from images alone, but only up to the length of the baseline.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Features and matching}
+\label{ch:features}
+
+\section{What makes a point findable?}
+To triangulate, we need the \emph{same physical point} in several images. A good \textbf{feature} is a spot that looks distinctive and can be located precisely in every image.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+\draw[fill=gray!20] (0,0) rectangle (2,2); \node[below,font=\small,align=center] at (1,-0.1) {flat region:\\moves anywhere};
+\draw[fill=gray!20] (3,0) rectangle (5,2); \fill[gray!70] (4,0) rectangle (5,2); \node[below,font=\small,align=center] at (4,-0.1) {edge: slides\\along the edge};
+\draw[fill=gray!20] (6,0) rectangle (8,2); \fill[gray!70] (7,0) rectangle (8,1); \node[below,font=\small,align=center] at (7,-0.1) {corner: fixed\\in both directions};
+\foreach \x in {1,4,7}{\draw[red,thick] (\x-0.3,0.7) rectangle (\x+0.3,1.3);}
+\end{tikzpicture}
+\end{center}
+
+Slide a small window over the image. On a flat region, the window looks the same wherever it moves: the position is undetermined. On an edge, it can slide along the edge unchanged (the \textbf{aperture problem}). At a \textbf{corner}, any movement changes it. Mathematically, the \textbf{structure tensor} $M=\sum_{\text{window}}\nabla I\,\nabla I^\top$ (a $2\times2$ matrix of image gradients) has two large eigenvalues at a corner, one at an edge and none on a flat patch. Harris and Shi--Tomasi detectors score points by these eigenvalues.
+
+\section{SIFT}
+The \textbf{scale-invariant feature transform} (Lowe 2004), which COLMAP uses, adds three things:
+\begin{enumerate}
+\item \textbf{Scale invariance.} The same blob looks bigger from closer. SIFT blurs the image at a range of scales and finds blob-like extrema of the \emph{difference of Gaussians} across position and scale. Each feature gets a position (to sub-pixel accuracy) and a characteristic size.
+\item \textbf{Rotation invariance.} Each feature gets a dominant gradient orientation, and the description is measured relative to it.
+\item \textbf{A descriptor.} The neighbourhood is divided into $4\times4$ cells; in each, an 8-bin histogram of gradient directions is recorded: $4\times4\times8=128$ numbers. Similar-looking patches give similar descriptors even under moderate viewpoint and lighting changes.
+\end{enumerate}
+
+\section{Matching}
+For each feature in image A, find the feature in image B with the nearest descriptor (Euclidean distance). Many such matches are wrong (repeated texture, similar-looking patches). \textbf{Lowe's ratio test} keeps a match only if the best distance is clearly smaller than the second best (ratio $<0.8$). Then \textbf{geometric verification}: fit an essential or fundamental matrix with RANSAC and keep only matches consistent with it (Chapter~\ref{ch:twoview}).
+
+\section{Tracks}
+A physical point matched across many images forms a \textbf{track}. Each track becomes one 3-D point in the reconstruction, observed in several images. Long tracks (seen in many images from wide angles) give precise points.
+
+\section{Why texture is everything}
+SIFT finds features only where the image has texture: printed patterns, wood grain, edges, labels. A plain, uniformly coloured box face has no features at all; the reconstruction contains no points on it, and nothing can be fitted.
+
+\begin{inproject}
+Low-texture boxes failed completely in Level B: of 4 plain boxes, 2 were not measured at all and the other 2 had errors around 130\,mm, because the pipeline fitted the box next to it or a few stray points (report B4). Two remedies are studied: silhouettes (Chapter~\ref{ch:silhouette}) and learned dense reconstruction (Chapter~\ref{ch:learned}).
+\end{inproject}
+
+\begin{pitfall}
+Repetitive patterns (tiles, identical labels) create confident but wrong matches that survive the ratio test. Geometric verification removes most of them, and robust bundle adjustment the rest; but a scene of only repeated texture can still fool SfM.
+\end{pitfall}
+
+\begin{takeaways}
+Corners are findable; flat regions and edges are not. SIFT detects blobs at their natural scale, describes them with 128-number gradient histograms, and matches them across images; RANSAC on the epipolar constraint removes wrong matches. Without texture there are no features and nothing to reconstruct.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Many views: networks, motion capture and the phone}
+\label{ch:networks}
+
+\section{Photogrammetric networks}
+With $k$ convergent images of a point, each at scale number $S_c=Z/f$ (the GSD), Fraser's design rule (from decades of close-range photogrammetry) is
+\begin{equation}
+\sigma_{XYZ}\approx\frac{q\,S_c\,\sigma_u}{\sqrt k},\qquad q\approx0.4\text{--}0.8 ,
+\end{equation}
+where $q$ is a ``design factor'' that is small for a strong, well-spread network of viewpoints. Three levers follow:
+\begin{enumerate}[nosep]
+\item \textbf{get closer} (smaller $S_c$);
+\item \textbf{take more images} (larger $k$);
+\item \textbf{surround the object} with convergent views (smaller $q$).
+\end{enumerate}
+
+\begin{example}[Phone versus CCTV]
+CCTV: $S_c=2$\,mm/px, $k=1$, $q\approx$ large (one view, no depth): millimetres at best.
+Phone: $S_c=0.47$\,mm/px, $k\approx20$ views of each point, $q\approx0.5$, $\sigma_u\approx0.5$\,px: $\sigma\approx0.5\cdot0.47\cdot0.5/\sqrt{20}\approx0.03$\,mm per point (up to scale). Fitting a face to hundreds of such points is better still.
+\end{example}
+
+\section{Motion capture as the existence proof}
+Optical motion-capture systems (Vicon, OptiTrack) reach 0.1--0.3\,mm with many \emph{fixed} cameras. They meet every condition above: short range, many views, engineered retro-reflective unbiased targets, and careful calibration with a scale wand of known length. A single corner CCTV meets none of them. So the CCTV cannot be the source of millimetre \emph{precision}. But notice the calibration wand: even motion capture gets its \emph{scale} from a known physical length. That is the role the CCTV will play.
+
+\section{Conclusion: the roles}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}lYY@{}}
+\toprule
+ & CCTV (fixed, far) & Phone (moving, close)\\
+\midrule
+GSD & 2\,mm/px & 0.47\,mm/px\\
+Views of the object & 1 & dozens, all around\\
+Depth & none (one view) & from many views (triangulation)\\
+Metric scale & yes (calibrated in the room) & \textbf{no} (images only)\\
+Role & \textbf{scale and frame} & \textbf{shape}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{takeaways}
+Precision comes from being close, having many views, and surrounding the object: the phone has all three, the CCTV none. Even the best multi-camera systems get their scale from a known length. So the phone provides shape and the CCTV must provide scale.
+\end{takeaways}

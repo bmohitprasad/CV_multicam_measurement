@@ -1,0 +1,206 @@
+%=====================================================================
+\part{Your questions}
+%=====================================================================
+
+\chapter{Questions and answers}
+
+\begin{query}{Can a corner CCTV plus a hand-held camera measure any object to the millimetre? (3 Nov 2026)}
+\textbf{Short answer.} Yes for well-textured, box-like objects in simulation, but with the roles reversed from the intuition, and only if the systematic errors are controlled.
+
+\textbf{Why the roles reverse.} The CCTV's pixel is about 2\,mm on the object (Chapter~\ref{ch:pinhole}) and one fixed view cannot see depth (Chapter~\ref{ch:onecam}), so it cannot \emph{be} the precise sensor. The phone is 5 times closer and sees the object from all around, so it gives the \emph{shape} to a fraction of a millimetre, but with no scale (Chapter~\ref{ch:sfm}). The CCTV is calibrated in a metric room frame, so it supplies the \textbf{scale and the frame}: by tracking a marker cube on the phone over many frames, it pins the scale to about 0.02--0.2\% (Chapter~\ref{ch:scale}).
+
+\textbf{What matters most.} (1) Fuse in one joint bundle adjustment. (2) Use unbiased marker corners (Chapter~\ref{ch:markers}). (3) Move the phone across the CCTV's view and all the way round the object. (4) Measure with a cuboid fit, not extreme points (Chapter~\ref{ch:dims}).
+
+\textbf{Open.} Real images (rolling shutter, motion blur, specular and textureless objects), non-box shapes, and an independent caliper ground truth.
+\end{query}
+
+\begin{query}{Put the work in its own folder, keep local git, and use the GPU if free (4 Nov 2026)}
+The project lives in \texttt{CV\_Distance\_multicam\_measurement/} next to \texttt{crop-quality/}, with its own git repository and Python environment. The geometry, rendering and COLMAP work are CPU workloads, so the grain training kept both GPUs. The first GPU task (MapAnything) came later, with your approval (next questions).
+\end{query}
+
+\begin{query}{Why was installing MapAnything blocked? (4 Nov 2026)}
+\textbf{Short answer.} A safety check, not a technical failure. In auto mode, each command is reviewed before it runs; downloading third-party code from the internet and installing it (which can run arbitrary code during installation) is not allowed unless the user explicitly asked for that code.
+
+\textbf{The general principle} is a \emph{supply-chain} concern: a package's setup script runs with your permissions the moment you install it. Research code is usually fine, but ``usually'' is why a human decides. Good practice even with approval: read the install instructions and dependency list first, install into a separate environment, and avoid optional extras you do not need. We did all three (Chapter~\ref{ch:learned}).
+\end{query}
+
+\begin{query}{Install MapAnything; then compare it with COLMAP using CCTV scale (4 Nov 2026)}
+\textbf{What was done.} MapAnything was cloned to \texttt{third\_party/map-anything}, installed (base package only) into a separate environment \texttt{.venv\_ma} with CUDA PyTorch, and run with the \texttt{facebook/map-anything} weights (CC-BY-NC, research use).
+
+\textbf{A small debugging lesson.} Loading failed because PyTorch Hub asks the GitHub API about the DINOv2 repository; the API answered ``403'' (rate limit), and a bug in PyTorch's retry code then crashed. The fix was to place a copy of the DINOv2 repository in the local hub cache, which skips the API call. Read error messages to the bottom: the visible error (\texttt{KeyError: 'Authorization'}) was a symptom of the real one (HTTP 403).
+
+\textbf{The comparison} (Chapter~\ref{ch:learned}) asks whether a learned dense reconstruction can replace COLMAP for shape, with the CCTV still providing scale, and in particular whether it helps where COLMAP fails (few frames, untextured objects). The theory predicted centimetre-level shape from a network at $518\times392$ resolution without bundle adjustment.
+
+\textbf{Result} (Section~\ref{sec:maresults}). The CCTV fixed MapAnything's scale to 0.05\% (its own guess was 3.3$\times$ too large), but its shape was 4--8\% off: 3\,mm on small boxes, 12\,mm on medium, 29\,mm on large, against 0.2--0.3\,mm for COLMAP with joint BA. On plain boxes it gave 8\,mm where COLMAP failed outright, but the silhouette method gives 0.25\,mm there. Conclusion: a useful helper (initialiser, masks, fallback), not the measuring instrument.
+\end{query}
+
+\begin{query}{Elaborate the theory notes from scratch to advanced, for a complete beginner (4 Nov 2026)}
+This version (v0.2.1) is the answer: a rewrite of the notes as a textbook. Parts I--II build the mathematics (vectors, matrices, rotations, derivatives, probability, least squares, robust fitting) that every later chapter uses. Parts III--V build cameras, multi-view geometry, features, SfM and bundle adjustment. Parts VI--IX are the project's own contributions and findings. Part X introduces neural networks and the learned reconstruction we tested. Part XI explains how the evidence was produced and how to read it.
+
+\textbf{How to study it.} Read a chapter's \emph{From scratch} and \emph{Intuition} boxes first, then the worked examples, then try the \emph{Check your understanding} exercises before reading their answers. If a derivation is hard, skip to \emph{Key takeaways}: later chapters use the results, not the derivations.
+\end{query}
+
+\begin{query}{Which books should I refer to, to master this field? (4 Nov 2026)}
+\textbf{Short answer.} Four layers, read in order: (1) maths for measurement: linear algebra, probability, least squares and error analysis (Strang; Boyd \& Vandenberghe; Blitzstein \& Hwang; Taylor); (2) the geometry of cameras (Szeliski as the map, Hartley \& Zisserman as the reference); (3) photogrammetry, the discipline that turns geometry into certified millimetres (Luhmann et al.; F\"orstner \& Wrobel; Stachniss's lectures); (4) estimation and learning (Madsen et al.; Barfoot; Prince). Appendix~\ref{app:reading} gives the full path, with chapters to read, how each maps onto these notes, and a six-month plan.
+
+\textbf{Why photogrammetry deserves its own stage.} Computer vision textbooks optimise for ``does it reconstruct?''; photogrammetry optimises for ``how certain is each millimetre?''. Our project's hardest problems (the scale-precision formula, systematic errors, network design, target bias) are photogrammetry problems, which is why most of Part VI has parallels in Luhmann et al.\ and F\"orstner \& Wrobel rather than in vision textbooks.
+
+\textbf{The single best habit.} For every method you read, implement it on synthetic data where you know the truth, as our Level-A simulator does. If your implementation does not reproduce the book's precision formula numerically (as Equation~\eqref{eq:scalevar} was checked in report A7), one of you is wrong, and finding out which is how mastery is built.
+\end{query}
+
+%=====================================================================
+\appendix
+\chapter{Glossary}
+\begin{description}[style=nextline,leftmargin=1.2em,itemsep=0.2em]
+\item[Bundle adjustment (BA)] Joint least-squares refinement of all camera poses and 3-D points to fit all observed pixels (Ch.~\ref{ch:ba}).
+\item[Calibration] Measuring a camera's intrinsics (focal length, principal point, distortion) (Ch.~\ref{ch:calib}).
+\item[Contour generator] The curve on an object where viewing rays graze it; it projects to the silhouette's boundary (Ch.~\ref{ch:silhouette}).
+\item[Essential matrix] $E=[\bm t]_\times R$, encoding the relative pose of two calibrated cameras up to scale (Ch.~\ref{ch:twoview}).
+\item[Extrinsics] A camera's pose (rotation and translation) in the world (Ch.~\ref{ch:pinhole}).
+\item[Fiducial marker] A printed pattern designed to be detected and located reliably (ArUco, AprilTag) (Ch.~\ref{ch:markers}).
+\item[Gauge freedom] The 7-DoF similarity ambiguity of image-only reconstruction (Ch.~\ref{ch:sfm}).
+\item[GSD] Ground sample distance: object size covered by one pixel, $Z/f$ (Ch.~\ref{ch:pinhole}).
+\item[Hand--eye transform] The fixed pose between the tracking cube and the phone's camera (Ch.~\ref{ch:scale}).
+\item[Homography] A $3\times3$ projective map between two planes (Ch.~\ref{ch:calib},~\ref{ch:sim}).
+\item[Intrinsics] A camera's internal parameters: $K$ and distortion (Ch.~\ref{ch:pinhole}).
+\item[IRLS] Iteratively reweighted least squares, used for robust losses (Ch.~\ref{ch:opt}).
+\item[Joint BA] Our bundle adjustment combining phone feature observations and CCTV cube observations in one metric frame (Ch.~\ref{ch:scale}).
+\item[Levenberg--Marquardt] Damped Gauss--Newton optimisation (Ch.~\ref{ch:opt}).
+\item[MAD] Median absolute deviation, a robust spread; $1.4826\,$MAD$\approx\sigma$ (Ch.~\ref{ch:prob}).
+\item[PnP] Perspective-n-Point: camera pose from known 3-D points and their pixels (Ch.~\ref{ch:onecam}).
+\item[Pointmap] A per-pixel map of 3-D points, as predicted by DUSt3R-style networks (Ch.~\ref{ch:learned}).
+\item[RANSAC] Random sample consensus: robust model fitting with many outliers (Ch.~\ref{ch:opt}).
+\item[Rolling shutter] Row-by-row sensor readout; moving cameras produce sheared images (Ch.~\ref{ch:rs}).
+\item[Schur complement] Eliminating the points from the BA normal equations to solve a small camera system (Ch.~\ref{ch:ba}).
+\item[SDF] Signed distance function: distance to a surface, negative inside (Ch.~\ref{ch:dims},~\ref{ch:silhouette}).
+\item[SfM] Structure from motion: cameras and 3-D points from images alone (Ch.~\ref{ch:sfm}).
+\item[SIFT] Scale-invariant feature transform: a feature detector and 128-number descriptor (Ch.~\ref{ch:features}).
+\item[Similarity transform] Rotation, translation and uniform scale (7 DoF) (Ch.~\ref{ch:rotations}).
+\item[Umeyama alignment] Closed-form least-squares similarity between two point sets (Ch.~\ref{ch:scale}).
+\item[Visual hull] Intersection of all silhouette cones; always contains the object (Ch.~\ref{ch:silhouette}).
+\end{description}
+
+\chapter{A reading path to mastery}
+\label{app:reading}
+
+This appendix answers ``which books should I read to master this field?'' (Part XII). It is ordered as a \emph{path}: each stage assumes the previous one, and each entry says which chapters to read and which chapters of these notes it deepens. Books marked \textbf{[free]} are legally free online from their authors.
+
+\section*{How to read technical books}
+\begin{enumerate}[nosep]
+\item \textbf{Read with a pencil.} Re-derive every equation you rely on; a derivation you cannot redo is one you do not yet own.
+\item \textbf{Do the exercises}, at least the first few of each section. Understanding shows up as the ability to solve, not to recognise.
+\item \textbf{Implement.} Write the triangulation, the Umeyama alignment, a small bundle adjustment yourself (in NumPy, 50--200 lines each) and test them on synthetic data, exactly as our simulator does. Code is the most honest test of understanding.
+\item \textbf{Read selectively.} Nobody reads Hartley \& Zisserman cover to cover first time. Follow the chapter pointers below and come back for more when a problem needs it.
+\end{enumerate}
+
+\section{Stage 1: mathematical foundations (2--3 months alongside work)}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}p{5.2cm}Yp{2.2cm}@{}}
+\toprule
+Book & What to read, and why & Deepens\\
+\midrule
+G.~Strang, \emph{Introduction to Linear Algebra}, 6th ed., Wellesley--Cambridge, 2023 (with the MIT 18.06 video lectures \textbf{[free]}) & Ch.~1--7: vectors, elimination, least squares, eigenvalues, SVD. The clearest first course; the lectures are famous for intuition. & Ch.~\ref{ch:vectors}--\ref{ch:matrices}\\
+S.~Boyd and L.~Vandenberghe, \emph{Introduction to Applied Linear Algebra: Vectors, Matrices, and Least Squares}, Cambridge, 2018 \textbf{[free]} & Parts I and III (least squares, including non-linear least squares and Levenberg--Marquardt). Exactly the maths of fitting, with applications. & Ch.~\ref{ch:matrices}, \ref{ch:opt}\\
+J.~K.~Blitzstein and J.~Hwang, \emph{Introduction to Probability}, 2nd ed., CRC, 2019 \textbf{[free]} & Ch.~1--7 and 10: random variables, expectation, variance, Gaussians, covariance, limit theorems. & Ch.~\ref{ch:prob}\\
+J.~R.~Taylor, \emph{An Introduction to Error Analysis}, 2nd ed., University Science Books, 1997 & The whole book (it is short): random vs systematic errors, propagation, weighted averages, least squares, written for experimenters. The best single book for the \emph{measurement} side of this project. & Ch.~\ref{ch:accuracy}, \ref{ch:prob}, \ref{ch:syst}\\
+JCGM~100, \emph{Guide to the Expression of Uncertainty in Measurement} (GUM), 2008 \textbf{[free]} & Sections 2--5: the international standard for stating measurement uncertainty. Read it before writing the accuracy claims of a paper. & Ch.~\ref{ch:syst}, \ref{ch:eval}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Stage 2: computer vision core (3--4 months)}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}p{5.2cm}Yp{2.2cm}@{}}
+\toprule
+Book & What to read, and why & Deepens\\
+\midrule
+R.~Szeliski, \emph{Computer Vision: Algorithms and Applications}, 2nd ed., Springer, 2022 \textbf{[free]} & Ch.~2 (image formation), 7 (features), 8 (alignment), 11 (SfM and SLAM), 12 (depth), 13 (3-D reconstruction). The broad map of the field, with up-to-date references. & Parts III--V\\
+R.~Hartley and A.~Zisserman, \emph{Multiple View Geometry in Computer Vision}, 2nd ed., Cambridge, 2004 & Ch.~2--4 (projective geometry, homographies, estimation), 6--7 (camera model, calibration), 9--12 (two views, $F$ and $E$, triangulation), 18 ($N$-view, bundle adjustment), Appendix~6 (iterative estimation, sparse LM). \textbf{The} reference for the geometry; demanding but definitive. & Ch.~\ref{ch:pinhole}--\ref{ch:ba}\\
+Y.~Ma, S.~Soatto, J.~Ko\v{s}eck\'a and S.~Sastry, \emph{An Invitation to 3-D Vision}, Springer, 2004 & Ch.~2--6: rigid motion, image formation, two-view geometry, with a gentler, more systematic maths style. A good companion if Hartley \& Zisserman feels abrupt. & Ch.~\ref{ch:rotations}, \ref{ch:twoview}\\
+R.~C.~Gonzalez and R.~E.~Woods, \emph{Digital Image Processing}, 4th ed., Pearson, 2018 & Ch.~3 (intensity, filtering), 9 (morphology), 10 (segmentation). For the image-level operations: blur, thresholds, morphology, distance transforms. & Ch.~\ref{ch:image}, \ref{ch:dims}, \ref{ch:silhouette}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Stage 3: photogrammetry and measurement (2--3 months)}
+This is the stage most computer-vision students skip, and the one that matters most for \emph{millimetre} claims.
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}p{5.2cm}Yp{2.2cm}@{}}
+\toprule
+Book & What to read, and why & Deepens\\
+\midrule
+T.~Luhmann, S.~Robson, S.~Kyle and J.~Boehm, \emph{Close-Range Photogrammetry and 3D Imaging}, 3rd ed., De Gruyter, 2019 & Ch.~2 (mathematical fundamentals, adjustment), 3 (imaging technology, calibration), 4 (analytical methods, bundle adjustment), 7 (measurement design and quality). Network design, targets, calibration and accuracy assessment from the people who build industrial measuring systems. & Ch.~\ref{ch:calib}, \ref{ch:networks}, \ref{ch:markers}, \ref{ch:syst}\\
+W.~F\"orstner and B.~P.~Wrobel, \emph{Photogrammetric Computer Vision: Statistics, Geometry, Orientation and Reconstruction}, Springer, 2016 & Part I (statistics and estimation, including gauge and robust estimation), Ch.~12--15 (cameras, orientation, bundle adjustment with full uncertainty). The most rigorous treatment of \emph{how certain} a reconstruction is. Advanced; read after Stage 2. & Ch.~\ref{ch:prob}, \ref{ch:ba}, \ref{ch:scale}\\
+C.~Stachniss, \emph{Photogrammetry I \& II} lecture series, University of Bonn (YouTube) \textbf{[free]} & The whole series: camera models, calibration, DLT, PnP, relative orientation, bundle adjustment, with very clear blackboard derivations. Possibly the best free route into Stage 3. & Parts III--VI\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Stage 4: estimation, optimisation and rotations (1--2 months)}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}p{5.2cm}Yp{2.2cm}@{}}
+\toprule
+Book & What to read, and why & Deepens\\
+\midrule
+K.~Madsen, H.~B.~Nielsen and O.~Tingleff, \emph{Methods for Non-Linear Least Squares Problems}, DTU lecture notes, 2004 \textbf{[free]} & All 30 pages: Gauss--Newton, Levenberg--Marquardt and its damping strategy, clearly derived. & Ch.~\ref{ch:opt}\\
+J.~Nocedal and S.~J.~Wright, \emph{Numerical Optimization}, 2nd ed., Springer, 2006 & Ch.~2--4 (line search and trust region), 10 (least squares). For understanding why solvers converge, or fail to. & Ch.~\ref{ch:opt}, \ref{ch:ba}\\
+T.~D.~Barfoot, \emph{State Estimation for Robotics}, 2nd ed., Cambridge, 2024 \textbf{[free]} & Ch.~2--4 (probability, linear and non-linear estimation), 7--8 (matrix Lie groups, rotations and poses), 9--10 (pose estimation, bundle adjustment). The cleanest treatment of how to optimise over rotations. & Ch.~\ref{ch:rotations}, \ref{ch:ba}, \ref{ch:rs}\\
+J.~Sol\`a, J.~Deray and D.~Atchuthan, ``A micro Lie theory for state estimation in robotics'', arXiv:1812.01537, 2018 \textbf{[free]} & All of it (about 20 pages): the left/right perturbations and Jacobians we used in \texttt{ba2.py}, explained compactly. & Ch.~\ref{ch:rotations}, \ref{ch:ba}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Stage 5: learning-based 3-D vision (2 months)}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}p{5.2cm}Yp{2.2cm}@{}}
+\toprule
+Book & What to read, and why & Deepens\\
+\midrule
+S.~J.~D.~Prince, \emph{Understanding Deep Learning}, MIT Press, 2023 \textbf{[free]} & Ch.~1--9 (networks, losses, training, generalisation), 10 (convolution), 12 (transformers). Modern, clear, with notebooks. & Ch.~\ref{ch:nn}, \ref{ch:transformers}\\
+A.~Zhang, Z.~C.~Lipton, M.~Li and A.~J.~Smola, \emph{Dive into Deep Learning}, Cambridge, 2023 \textbf{[free]} & Hands-on: implement attention and a small vision transformer yourself in PyTorch. & Ch.~\ref{ch:transformers}\\
+I.~Goodfellow, Y.~Bengio and A.~Courville, \emph{Deep Learning}, MIT Press, 2016 \textbf{[free]} & Ch.~5--8 as a reference for the theory of learning and optimisation. & Ch.~\ref{ch:nn}\\
+Papers: DUSt3R (CVPR 2024), MASt3R and MASt3R-SfM (2024), VGGT (CVPR 2025), MapAnything (2025), DINOv2 (2023) & Read in this order; each builds on the previous. Ask of each: \emph{where does its scale come from, and is there a bundle adjustment at the end?} & Ch.~\ref{ch:learned}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Stage 6: the research papers behind this project}
+Read these once the stages above make them comfortable; they are the direct background of the report.
+\begin{itemize}[nosep]
+\item B.~Triggs, P.~McLauchlan, R.~Hartley and A.~Fitzgibbon, ``Bundle adjustment --- a modern synthesis'', 2000. The single most useful paper on BA.
+\item J.~L.~Sch\"onberger and J.-M.~Frahm, ``Structure-from-motion revisited'', CVPR 2016 (COLMAP).
+\item D.~Lowe, ``Distinctive image features from scale-invariant keypoints'', IJCV 2004 (SIFT).
+\item Z.~Zhang, ``A flexible new technique for camera calibration'', PAMI 2000.
+\item S.~Umeyama, ``Least-squares estimation of transformation parameters between two point patterns'', PAMI 1991.
+\item S.~Garrido-Jurado et al., ArUco, 2014; E.~Olson, AprilTag, ICRA 2011; J.~Wang and E.~Olson, AprilTag~2, IROS 2016.
+\item T.~Collins and A.~Bartoli, ``Infinitesimal plane-based pose estimation'' (IPPE), IJCV 2014.
+\item A.~Criminisi, I.~Reid and A.~Zisserman, ``Single view metrology'', IJCV 2000.
+\item C.~S.~Fraser, ``Network design'', in \emph{Close Range Photogrammetry and Machine Vision}, 1996.
+\item A.~Laurentini, ``The visual hull concept'', PAMI 1994.
+\item J.~Hedborg, P.-E.~Forss\'en, M.~Felsberg and E.~Ringaby, ``Rolling shutter bundle adjustment'', CVPR 2012; C.~Albl et al., ``Degeneracies in rolling shutter SfM'', ECCV 2016.
+\item R.~Schnabel, R.~Wahl and R.~Klein, ``Efficient RANSAC for point-cloud shape detection'', 2007.
+\end{itemize}
+
+\section*{If you only read three}
+\begin{enumerate}[nosep]
+\item \textbf{Hartley \& Zisserman} for the geometry (Ch.~6, 9--12, 18 and Appendix~6).
+\item \textbf{Luhmann et al.} for turning geometry into trustworthy millimetres.
+\item \textbf{Taylor} for thinking clearly about errors.
+\end{enumerate}
+With Szeliski (free) as the map of the whole field, and Stachniss's lectures when a derivation does not click.
+
+\section*{A six-month plan alongside the research}
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Months & Read & Build (in this project's code base)\\
+\midrule
+1 & Strang, Taylor, notes Parts I--II & re-derive and test \texttt{umeyama}, \texttt{fit\_plane}\\
+2 & Szeliski Ch.~2, 7; H\&Z Ch.~6--7 & calibrate your phone with the ChArUco tool\\
+3 & H\&Z Ch.~9--12; Stachniss PnP/relative orientation & write a two-view reconstruction from scratch\\
+4 & H\&Z Ch.~18 + App.~6; Madsen et al.; Sol\`a & read \texttt{ba2.py} line by line; reproduce the Schur example\\
+5 & Luhmann Ch.~4, 7; GUM & write the error budget of the real capture\\
+6 & Prince Ch.~10--12; DUSt3R $\to$ MapAnything & refine MapAnything output with BA (open problem of Ch.~\ref{ch:learned})\\
+\bottomrule
+\end{tabular}
+\end{center}

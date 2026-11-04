@@ -1,0 +1,223 @@
+%=====================================================================
+\part{Where the metric scale comes from}
+%=====================================================================
+
+\chapter{Fusing the CCTV and the phone}
+\label{ch:scale}
+
+\section{The options for scale}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}lYl@{}}
+\toprule
+Source & Mechanism & Typical $\varepsilon$\\
+\midrule
+Phone IMU / AR (VIO) & accelerometer and gyroscope fused with vision; position by double integration & 1--3\%\\
+Learned metric depth & a neural network predicts metric distances from appearance (Chapter~\ref{ch:learned}) & a few \% (worse out of domain)\\
+Printed scale bar / marker & known distance between two triangulated points next to the object & 0.05--0.3\%\\
+CCTV tracks the phone & calibrated CCTV observes a marker cube on the phone in many frames & \textbf{this work}\\
+CCTV sees the object & CCTV pixels of the object's own corners & weak (Section~\ref{sec:objcorners})\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A printed marker next to the object is simple and accurate, but it must be placed by the object every time and be seen well by the phone. The CCTV route requires nothing near the object: the scale comes from the room's infrastructure.
+
+\section{The set-up: tracking cube and hand--eye transform}
+A cube about 10\,cm on a side, with ArUco markers on five faces, is clamped rigidly to the phone. The CCTV is calibrated (intrinsics in the lab; extrinsics from floor markers at surveyed positions), so for each CCTV frame PnP on the visible cube markers gives the cube's pose in the room. The fixed transform between the cube and the phone's camera, $(R_{cc},\bm t_{cc})$, is the \textbf{hand--eye transform}; it converts the cube's pose into the phone camera's pose.
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth]
+\fill[black!80] (0,3) rectangle (0.6,3.3); \node[above,font=\small] at (0.3,3.3) {CCTV (metric room frame)};
+\fill[red!60] (5,1.6) rectangle (5.6,2.2); \node[right,font=\small] at (5.65,1.9) {cube};
+\fill[black] (5.1,0.6) rectangle (5.5,1.5); \node[right,font=\small] at (5.55,1.05) {phone};
+\draw[->,blue,thick] (0.3,3) -- (5.2,2.0) node[midway,above,sloped,font=\small]{PnP: cube pose};
+\draw[->,green!50!black,thick] (5.3,1.6) -- (5.3,1.5); \node[left,font=\small,green!40!black] at (5.0,1.4) {hand--eye $(R_{cc},\bm t_{cc})$};
+\draw[->,orange!70!black,thick] (5.3,0.6) -- (4.3,-0.2) node[below,font=\small]{phone sees the object};
+\end{tikzpicture}
+\end{center}
+
+Now for every phone frame $i$ we have \emph{two} estimates of the same camera centre: $\bm x_i$ from SfM (shape-accurate, arbitrary units) and $\bm y_i$ from the CCTV (metric, but with the needle-shaped uncertainty of Chapter~\ref{ch:onecam}). The fusion problem is to combine them.
+
+\section{Two-step fusion: the Procrustes/Umeyama alignment}
+\label{sec:umeyama}
+Find the similarity that best maps the SfM centres onto the CCTV centres:
+\begin{equation}
+\min_{s,R,\bm T}\ \sum_{i=1}^N\big\|\bm y_i-(sR\bm x_i+\bm T)\big\|^2 .
+\end{equation}
+
+\subsection{Derivation}
+\textbf{Step 1, translation.} For fixed $s,R$, the best $\bm T$ makes the residuals average to zero: $\bm T=\bar{\bm y}-sR\bar{\bm x}$ (centroids). So centre both sets: $\bm x_i'=\bm x_i-\bar{\bm x}$, $\bm y_i'=\bm y_i-\bar{\bm y}$, and minimise $\sum\|\bm y_i'-sR\bm x_i'\|^2$.
+
+\textbf{Step 2, rotation.} Expand: $\sum\|\bm y'\|^2-2s\sum\bm y_i'^\top R\bm x_i'+s^2\sum\|\bm x'\|^2$ (rotation does not change lengths). Only the middle term depends on $R$, so maximise
+\[
+\sum_i\bm y_i'^\top R\bm x_i'=\tr\Big(R\sum_i\bm x_i'\bm y_i'^\top\Big)=N\tr(R\,\Sigma^\top),\qquad \Sigma=\frac1N\sum_i\bm y_i'\bm x_i'^\top .
+\]
+With the SVD $\Sigma=UDV^\top$, the trace is maximised by $R=UV^\top$, aligning the singular directions. If $\det(UV^\top)=-1$ that would be a mirror image; the best proper rotation flips the weakest direction: $R=USV^\top$ with $S=\diag(1,1,\det(UV^\top))$.
+
+\textbf{Step 3, scale.} Setting the derivative with respect to $s$ to zero:
+\begin{equation}
+s=\frac{\tr(DS)}{\frac1N\sum_i\|\bm x_i'\|^2},\qquad \bm T=\bar{\bm y}-sR\bar{\bm x}
+\end{equation}
+(Umeyama 1991). Applying $(s,R,\bm T)$ to all SfM points puts the reconstruction in metres in the room frame.
+
+\subsection{Robust version}
+A flipped cube pose (Chapter~\ref{ch:onecam}) produces a CCTV centre centimetres to decimetres off. \texttt{umeyama\_robust} repeats: fit, compute each frame's residual, discard frames above three times the median residual, refit, until nothing changes.
+
+\section{How precise is the scale?}
+\label{sec:scalevar}
+Write $\bm y_i'=sR\bm x_i'+\bm e_i$ with CCTV noise $\bm e_i$. Holding $R$ at its true value, the least-squares scale is $\hat s=\sum\langle\bm y_i',R\bm x_i'\rangle/\sum\|\bm x_i'\|^2$, so
+\begin{equation}
+\hat s-s=\frac{\sum_i\langle\bm e_i,R\bm x_i'\rangle}{\sum_i\|\bm x_i'\|^2}
+\quad\Longrightarrow\quad
+\frac{\sigma_{\hat s}}{s}\approx\frac{\sigma_{\text{rad}}}{r_{\text{rms}}\sqrt N},
+\label{eq:scalevar}
+\end{equation}
+where $r_{\text{rms}}$ is the RMS distance of the trajectory from its centroid (metres), and $\sigma_{\text{rad}}$ is the noise component \emph{along the radial directions} (pointing away from the centroid). Only that component changes the apparent size of the trajectory.
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth,scale=0.95]
+\fill (-4,2.2) circle (2pt) node[above,font=\small]{CCTV};
+\draw[gray,dashed] (0,0) ellipse (2 and 1);
+\fill (0,0) circle (1.5pt) node[below,font=\scriptsize]{centroid};
+\foreach \a in {20,80,140,200,260,320}{
+  \pgfmathsetmacro{\x}{2*cos(\a)} \pgfmathsetmacro{\y}{sin(\a)}
+  \fill (\x,\y) circle (1.6pt);
+  \draw[blue!60,thick,rotate around={-26:(\x,\y)}] (\x-0.55,\y) -- (\x+0.55,\y);}
+\draw[->,red] (0,0) -- (1.88,0.34);
+\node[font=\scriptsize,red,right] at (1.95,0.3) {radial direction};
+\node[font=\small,blue!60!black,align=center] at (0,-1.7) {each needle: CCTV uncertainty, long towards the CCTV};
+\end{tikzpicture}
+\end{center}
+
+\begin{intuition}
+The CCTV's error is a needle along its line of sight: about 30\,mm long but under 1\,mm wide. Scale is about the orbit's \emph{radius}. Where the needle points along the radius (the near and far sides of the orbit, as seen from the CCTV), it hurts the scale; where it points across, it does not. \textbf{Move the phone across the CCTV's line of sight, not towards it.} A CCTV on the ceiling looking down sees a horizontal orbit entirely ``across'', which is why the ceiling mount was best.
+\end{intuition}
+
+\begin{example}
+$N=50$ frames, $r_{\text{rms}}=0.6$\,m, effective $\sigma_{\text{rad}}=10$\,mm: $\sigma_s/s\approx10/(600\sqrt{50})=0.24\%$, which is 0.7\,mm on a 300\,mm box. With purely lateral motion, about 0.02\%.
+\end{example}
+
+\begin{inproject}
+\textbf{Checked numerically (report A7).} For cube-corner noise of 0.25 and 0.5\,px, Equation~\eqref{eq:scalevar}, evaluated per trial from its actual tracking errors, predicts the observed RMS scale error to within about 20\% (ratio 1.21--1.23); the excess comes from also estimating $R$ and $\bm T$. At 1--2\,px, flipped poses make the errors heavy-tailed and the Gaussian formula no longer applies.
+
+\textbf{Mounting.} Corner at 2.6\,m: Umeyama 0.195\,mm, joint BA 0.060\,mm. Ceiling looking down: 0.066 and 0.031\,mm.
+
+\textbf{Cube size.} A 5\,cm cube breaks the two-step method (43\,mm mean error, from flipped poses), while joint BA still gets 0.11\,mm; 10--15\,cm cubes are safe for both.
+\end{inproject}
+
+\section{One-step fusion: joint bundle adjustment}
+\label{sec:jointba}
+Two-step fusion throws information away: it collapses each CCTV frame into one point estimate and then weights all directions of that estimate equally, although its depth is 60 times worse than its sideways position. The \textbf{joint bundle adjustment} instead puts the CCTV's \emph{raw pixel observations} of the cube corners into the phone's bundle adjustment.
+
+The cube corner $\bm Y_k$ (known, in the cube frame) sits at $\bm Y_k^{c}=R_{cc}\bm Y_k+\bm t_{cc}$ in the phone-camera frame (hand--eye), and therefore at
+\begin{equation}
+\bm X_w=R_i^\top(\bm Y_k^c-\bm t_i)
+\end{equation}
+in the world, given phone pose $(R_i,\bm t_i)$. The calibrated CCTV must project this to the observed pixel $\bm w_{ik}$. The total cost is
+\begin{equation}
+\underbrace{\sum_{(i,j)}\Big\|\tfrac{\pi_h(R_i\bm X_j+\bm t_i)-\bm z_{ij}}{\sigma_h}\Big\|^2}_{\text{phone: shape}}+\underbrace{\sum_{(i,k)}\Big\|\tfrac{\pi_{\text{cctv}}\big(R_i^\top(\bm Y_k^c-\bm t_i)\big)-\bm w_{ik}}{\sigma_c}\Big\|^2}_{\text{CCTV: scale and frame}} .
+\end{equation}
+All unknowns now live in the CCTV's metric room frame, so there is no gauge freedom left. By the small-rotation identity, the derivatives of the CCTV term are $\partial\bm X_w/\partial\delta\bm\omega=R_i^\top[\bm Y_k^c-\bm t_i]_\times$ and $\partial\bm X_w/\partial\delta\bm t=-R_i^\top$, multiplied by the CCTV's projection Jacobian.
+
+\begin{intuition}
+The joint BA lets each pixel speak with its true weight in its true direction. Every CCTV pixel constrains the cube \emph{sideways} very well; the phone's rigid, shape-accurate trajectory ties all frames together. The optimiser automatically uses the strong sideways information and discounts the weak depth direction. In Fisher-information terms (Chapter~\ref{ch:prob}), it adds the CCTV's information in its true shape rather than a spherical approximation of it.
+\end{intuition}
+
+\begin{inproject}
+Level A (geometry only, 30 trials): joint BA 0.05\,mm mean error, Umeyama 0.19\,mm, CCTV-only 1.19\,mm. Level B (rendered images through the real pipeline, 18 boxes): joint BA 0.19--0.33\,mm and every dimension of every box within 1\,mm; Umeyama 0.28--0.34\,mm. Joint BA is also far less sensitive to a CCTV focal-length error (0.31 versus 0.85\,mm at 1\%).
+\end{inproject}
+
+\section{Why ``the CCTV gives the object's global coordinates'' is weak}
+\label{sec:objcorners}
+The first intuition was that the CCTV should observe the \emph{object}. Adding the CCTV's pixels of the object's own corners to the BA does fix the scale, but only through the object's apparent size in the CCTV, which is $L/\text{GSD}\approx150$\,px for a 300\,mm box. A 0.7\,px corner error then gives roughly $0.5\%$ per edge, and real object corners are also hard to detect exactly (texture, rounded edges, occlusion). Compare tens of observations of an engineered, sharp marker per frame over 50 frames for the cube. Level A: object-corner fusion 0.78\,mm versus cube fusion 0.05--0.19\,mm.
+
+\begin{exercise}
+\begin{enumerate}[nosep]
+\item In Equation~\eqref{eq:scalevar}, what three things improve the scale?
+\item Why does an error pointing along the orbit's tangent not change the scale?
+\end{enumerate}
+\answer{(1) Smaller radial noise (move across the CCTV's view; better corners), larger orbit radius, more frames. (2) It does not change the distance from the centroid to first order (its dot product with the radial direction is zero), so it does not change the apparent size.}
+\end{exercise}
+
+\begin{takeaways}
+The CCTV gives the phone's camera centres in metres via the cube and the hand--eye transform. Umeyama alignment (centroids, SVD for rotation, closed-form scale) gives a two-step fusion whose scale precision is $\sigma_{\text{rad}}/(r_{\text{rms}}\sqrt N)$. Joint bundle adjustment of phone and CCTV pixels is better because it uses each observation's true uncertainty shape.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Systematic errors and the error budget}
+\label{ch:syst}
+
+Random errors are tamed by many frames. What remains is the list of systematic errors, which this chapter goes through one by one. For each, the question is: \emph{does it change only the position/orientation of the reconstruction (harmless) or its size/shape (harmful)?}
+
+\section{CCTV extrinsics: harmless}
+If the CCTV's believed position or orientation is wrong by a rigid motion $(Q,\bm T)$, every CCTV-derived point is moved by that same rigid motion. The reconstruction is moved and turned, but rigid motions preserve all distances (Chapter~\ref{ch:rotations}). \textbf{Dimensions from the fusion are unaffected.} Report A1: a CCTV rotation error of $1^\circ$ leaves joint BA at 0.07\,mm (0.05\,mm without error). Only the \emph{room position} of the object would be off, which is not what we measure.
+
+The CCTV-\emph{only} methods are different: they measure the object by intersecting rays with the table plane, whose position they take from the (now wrong) room frame. A rotation error tilts that plane relative to the CCTV, and the CCTV-only error grows from 1.16 to 7.4\,mm at $1^\circ$. A method is immune to rigid errors only if \emph{everything} it uses moves rigidly together.
+
+\section{CCTV focal length: anisotropic}
+If the CCTV's believed focal length is $f(1+\delta)$, PnP returns depths $Z(1+\delta)$ (depth comes from apparent size, which scales with $f$); sideways angles barely change. The tracked trajectory is stretched by $(1+\delta)$ \emph{along the CCTV's rays} only. The scale error is about $\delta\cdot w_{\text{ray}}$, where $w_{\text{ray}}$ is the fraction of trajectory variance along the rays. The joint BA, which can explain the cube's pixels with sideways information, is much less affected (Section~\ref{sec:jointba}).
+
+\section{Cube print size: a pure similarity}
+\label{sec:cubesize}
+Suppose the cube's markers are printed $\delta$ too large, but we believe the nominal size. PnP explains the larger apparent marker by placing it closer: depths scale by $(1+\delta)$ for the believed geometry. The sideways position is $X=Z(u-c_x)/f$, so it also scales by $(1+\delta)$, because now it is $Z$, not $f$, that changes. The \emph{whole} tracked trajectory is scaled uniformly about the CCTV centre: an exact similarity, invisible to any alignment or bundle adjustment. Therefore
+\begin{equation}
+\varepsilon=\delta\qquad\text{(exactly, for every fusion method)}.
+\end{equation}
+\begin{inproject}
+Level A: a 0.25\% print error gives 0.5\,mm and 1\% gives 2.0\,mm, for both Umeyama and joint BA. \textbf{The CCTV route is only as accurate as the physical size of the tracked target}, exactly like a scale bar. Measure the printed markers with calipers: to reach 0.1\% on an 80\,mm marker, it must be known to 0.08\,mm.
+\end{inproject}
+\begin{pitfall}
+Focal-length error and target-size error look alike (both shift PnP depth) but behave differently. Focal error stretches only depth (anisotropic, partly correctable by joint BA). Size error scales everything (isotropic, not correctable).
+\end{pitfall}
+
+\section{Hand--eye offset}
+An error in the cube-to-lens offset $\bm t_{cc}$ adds a fixed vector in the phone's frame. As the phone turns while orbiting, this vector points in different world directions in different frames, so it largely averages out of the scale. Level A: 1\,mm offset error $\to$ 0.13\,mm, 3\,mm $\to$ 0.4\,mm.
+
+\section{Time synchronisation}
+If the CCTV frame is $\Delta t$ older than the phone frame and the phone moves at speed $v$, the tracked position lags by $v\Delta t$ along the \emph{tangent} of the path. On an orbit the tangent is perpendicular to the radius, so by Equation~\eqref{eq:scalevar} it does not change the scale to first order; it shows up mostly as a small rotation of the alignment. Level A agrees for Umeyama (0.23\,mm at 0\,ms, 0.27\,mm at 66\,ms). The joint BA is more sensitive (0.05, 0.08, 0.19, 0.35\,mm at 0, 10, 33, 66\,ms): it trusts the CCTV's sideways precision, and a time lag is a \emph{sideways} error of $v\Delta t$, several millimetres at walking-around speeds. The protocol therefore asks for a common clock within about 10\,ms.
+
+\section{The phone's own focal length}
+\label{sec:phonef}
+Suppose SfM uses focal length $f(1+\delta)$ but the true one is $f$. Every angle the phone measures is shrunk by about $(1+\delta)^{-1}$. During an orbit at radius $\rho$ around an object of size $L$, the object subtends an angle of about $L/\rho$. To reproduce the observed pixels with the wrong focal length, the reconstruction must make $L/\rho$ wrong by $\approx\delta$: the object comes out too small \emph{relative to the camera trajectory}. Any scale fixed by the trajectory (CCTV tracking, IMU, even the true trajectory) then gives
+\begin{equation}
+\delta L\approx-\delta\,L .
+\end{equation}
+A scale bar \emph{next to the object} is shrunk together with the object, so the error cancels to first order.
+\begin{inproject}
+Level A: phone focal error 0.5/1/2\% $\to$ 1.0/2.0/4.1\,mm for oracle, Umeyama and joint BA alike, but only 0.18/0.42/0.89\,mm with the printed marker. Level B: a 1\% fixed focal error gives 1.9\,mm, while COLMAP self-calibration gives 0.23\,mm, as good as a perfect calibration. \textbf{Always self-calibrate the phone's focal length in the BA.}
+\end{inproject}
+
+\section{Marker corner bias}
+A detector that locates every corner slightly inside the marker makes markers look smaller, hence farther, hence the trajectory larger: a scale bias of about 1\% in our tests. This is important enough to have its own chapter (Chapter~\ref{ch:markers}).
+
+\section{Rolling shutter}
+A phone sensor that reads rows over 25--50\,ms distorts moving images; in Level B it added a positive bias of 0.15--0.3\,mm to joint-BA dimensions (Chapter~\ref{ch:rs}).
+
+\section{Absolute versus relative errors}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}lYl@{}}
+\toprule
+Error source & Effect on dimensions & Kind\\
+\midrule
+CCTV extrinsics & none (rigid) & --\\
+Cube print size $\delta$ & $\delta L$ exactly & relative\\
+CCTV focal $\delta$ & $\le\delta L$ (two-step), much less (joint BA) & relative\\
+Phone focal $\delta$ (fixed) & $-\delta L$; self-calibrate & relative\\
+Marker corner bias & $\approx\sqrt2b/s$ relative scale & relative\\
+Hand--eye offset & small, averages over the orbit & mostly absolute\\
+Pixel noise, fitting & $\propto1/\sqrt n$ & absolute\\
+Mask bias $\beta$ (silhouettes) & $2\beta Z/f$ & absolute\\
+Rolling shutter & small positive bias & both\\
+\bottomrule
+\end{tabularx}
+\end{center}
+A useful accuracy statement is $\sigma_L=\sqrt{a^2+(bL)^2}$ with $a$ from shape and fitting and $b$ from scale. For a 300\,mm box and $a=0.2$\,mm, keeping $\sigma_L$ below 0.5\,mm needs $b<0.15\%$, which is why the cube must be measured with calipers and the corner refinement must be unbiased.
+
+\begin{exercise}
+The CCTV is bumped and rotates by $1^\circ$ after calibration. What happens to the measured dimensions?
+\answer{For the cube-based fusion, nothing to first order: a pure rotation error of the CCTV is a rigid motion of everything it reports. (Its \emph{ROI} pointing at the object may move a few centimetres, which only matters if it no longer lands on the object; and ``up'' tilts by $1^\circ$, which the local support-plane fit absorbs.) CCTV-only measurement would degrade badly.}
+\end{exercise}
+
+\begin{takeaways}
+Rigid errors (CCTV pose) are harmless; scale-type errors (cube size, focal lengths, corner bias) pass straight into every dimension in proportion to size. The cube's physical size must be measured; the phone's focal length must be self-calibrated; marker corners must be unbiased. Write accuracy as $\sqrt{a^2+(bL)^2}$.
+\end{takeaways}

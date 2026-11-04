@@ -1,0 +1,175 @@
+%=====================================================================
+\part{Structure from motion and bundle adjustment}
+%=====================================================================
+
+\chapter{Structure from motion}
+\label{ch:sfm}
+
+\section{The goal}
+\textbf{Structure from motion} (SfM) takes a set of photos of a static scene from unknown positions and recovers both the \emph{structure} (3-D points) and the \emph{motion} (where each photo was taken). It is what turns the phone's sweep around the object into a 3-D point cloud.
+
+\section{The incremental pipeline}
+COLMAP (Sch\"onberger and Frahm 2016), which we use through \texttt{pycolmap}, runs these steps:
+\begin{enumerate}
+\item \textbf{Features:} SIFT keypoints and descriptors in every image (Chapter~\ref{ch:features}).
+\item \textbf{Matching:} match every pair of images (``exhaustive''), then verify geometrically with RANSAC on the essential/fundamental matrix.
+\item \textbf{Initialisation:} choose a pair with many matches and a wide baseline; estimate its relative pose from the essential matrix; triangulate first points.
+\item \textbf{Registration:} add the next image by PnP (Chapter~\ref{ch:onecam}) against the 3-D points it sees.
+\item \textbf{Triangulation} of new points seen by the new image.
+\item \textbf{Bundle adjustment} (Chapter~\ref{ch:ba}): refine all poses and points together, locally after each image and globally every so often.
+\item Repeat 4--6 until no more images can be added.
+\end{enumerate}
+The output is a camera pose per image, a 3-D point per track, and (if requested) refined intrinsics.
+
+\section{Self-calibration}
+Because many images see the same points from different angles, the bundle adjustment can also refine the focal length and distortion of the phone (\textbf{self-calibration}). The constraint comes from consistency: only the correct focal length makes rays from all views meet at single points for all tracks. We found this essential (Chapter~\ref{ch:syst}).
+
+\section{Gauge freedom: why SfM has no scale}
+\label{sec:gauge}
+\begin{proposition}
+If cameras $\{R_i,\bm t_i\}$ and points $\{\bm X_j\}$ explain all image observations, so do
+\[
+R_i'=R_iQ^\top,\qquad \bm t_i'=\lambda\bm t_i-R_iQ^\top\bm T,\qquad \bm X_j'=\lambda Q\bm X_j+\bm T
+\]
+for any rotation $Q$, translation $\bm T$ and scale $\lambda>0$. That is 7 degrees of freedom.
+\end{proposition}
+\begin{proof}
+The new camera-frame point is
+$R_iQ^\top(\lambda Q\bm X_j+\bm T)+\lambda\bm t_i-R_iQ^\top\bm T=\lambda(R_i\bm X_j+\bm t_i)$,
+the original camera-frame point times $\lambda$. Scaling a camera-frame point does not change its pixel (Chapter~\ref{ch:onecam}). So every observation is reproduced exactly.
+\end{proof}
+
+\begin{center}
+\begin{tikzpicture}[scale=0.85,>=Stealth]
+\draw[thick,fill=orange!25] (0,0) rectangle (1.2,0.8);
+\foreach \a in {0,60,...,300}{\fill ({0.6+1.6*cos(\a)},{0.4+1.2*sin(\a)}) circle (2pt);}
+\node[below,font=\small] at (0.6,-1.0) {small box, small orbit};
+\begin{scope}[xshift=6cm]
+\draw[thick,fill=orange!25] (0,0) rectangle (2.4,1.6);
+\foreach \a in {0,60,...,300}{\fill ({1.2+3.2*cos(\a)},{0.8+2.4*sin(\a)}) circle (2pt);}
+\node[below,font=\small] at (1.2,-1.8) {double-size box, double-size orbit};
+\end{scope}
+\node[font=\small,align=center] at (3.2,0.4) {identical\\photos};
+\end{tikzpicture}
+\end{center}
+
+\begin{intuition}
+A photo cannot distinguish a box and camera path from a copy of both at double size (a doll's house filmed by a tiny camera looks like a real house). So any reconstruction from images alone is correct only \textbf{up to a similarity}: its shape is right, its overall size is an arbitrary number. These 7 free directions are called the \textbf{gauge freedom}.
+\end{intuition}
+
+The rotation and translation parts do not affect lengths. The scale does: if the scale is wrong by a relative error $\varepsilon$, every dimension is wrong by $\varepsilon L$:
+\begin{equation}
+\delta L=\varepsilon L\qquad(\varepsilon=1\%,\ L=300\mm\Rightarrow\delta L=3\mm).
+\end{equation}
+\begin{intuition}
+The whole problem is: \emph{find one number, the scale, to better than about 0.3\%}. Everything else (the shape) the phone already does well.
+\end{intuition}
+
+\begin{inproject}
+With the true scale supplied by an ``oracle'' (the simulator's true camera positions), the phone's SfM alone measures the boxes to 0.17--0.27\,mm (report, B1). That is the shape quality; every fusion method is judged by how close it gets to it.
+\end{inproject}
+
+\begin{exercise}
+Why can't the phone's own motion sensors (accelerometer) simply supply the scale exactly?
+\answer{They measure acceleration; position comes from integrating twice, so small sensor errors grow quickly. Visual--inertial systems get about 1--3\% scale error, i.e.\ 3--9\,mm on a 300\,mm box (report: IMU-scale 0.9--3.7\,mm mean).}
+\end{exercise}
+
+\begin{takeaways}
+SfM recovers camera poses and 3-D points from images via features, matching, registration, triangulation and bundle adjustment, and can self-calibrate the focal length. It is fundamentally ambiguous up to a 7-DoF similarity; the scale is the only part that matters for size, and it must come from outside the images.
+\end{takeaways}
+
+%---------------------------------------------------------------------
+\chapter{Bundle adjustment in depth}
+\label{ch:ba}
+
+\section{The name and the cost}
+Each camera sends out a \emph{bundle} of rays to the points it sees; bundle adjustment adjusts all cameras and points together until every ray passes as closely as possible through its observed pixel (Triggs et al.\ 2000). Under Gaussian pixel noise this is maximum likelihood (Chapter~\ref{ch:prob}):
+\begin{equation}
+\min_{\{R_i,\bm t_i\},\{\bm X_j\}}\ \sum_{(i,j)\ \text{observed}}\rho\Big(\Big\|\frac{\pi(K,R_i\bm X_j+\bm t_i)-\bm z_{ij}}{\sigma}\Big\|^2\Big),
+\end{equation}
+where $\bm z_{ij}$ is where point $j$ was detected in image $i$, $\pi$ is the projection with distortion, and $\rho$ is a robust loss.
+
+\section{Unknowns and parameterisation}
+Each camera has 6 unknowns (3 for rotation via a small axis--angle update, 3 for translation); each point 3. With 50 frames and 5000 points, that is $300+15\,000$ unknowns and perhaps 60\,000 residuals.
+
+\section{Jacobians, step by step}
+For one observation, the residual depends on the camera-frame point $\bm X_c=R\bm X+\bm t$. By the chain rule,
+\[
+\frac{\partial\bm u}{\partial(\text{anything})}=\underbrace{\frac{\partial\bm u}{\partial\bm X_c}}_{2\times3}\cdot\frac{\partial\bm X_c}{\partial(\text{anything})}.
+\]
+\textbf{Projection part} (no distortion, for clarity): from $u=fX_c/Z_c+c_x$, $v=fY_c/Z_c+c_y$,
+\begin{equation}
+\frac{\partial\bm u}{\partial\bm X_c}=\frac{f}{Z_c}\begin{pmatrix}1&0&-X_c/Z_c\\0&1&-Y_c/Z_c\end{pmatrix}.
+\end{equation}
+Note the $1/Z_c$: far points move their pixels less, and the third column (depth) is small near the image centre (Chapter~\ref{ch:calculus} exercise).
+
+\textbf{Pose and point parts.} With the left perturbation $R\leftarrow\exp([\delta\bm\omega]_\times)R$, $\bm t\leftarrow\bm t+\delta\bm t$, and the small-rotation identity~\eqref{eq:smallrot}:
+\begin{equation}
+\frac{\partial\bm X_c}{\partial\delta\bm\omega}=-[R\bm X]_\times,\qquad\frac{\partial\bm X_c}{\partial\delta\bm t}=I,\qquad\frac{\partial\bm X_c}{\partial\bm X}=R .
+\end{equation}
+Multiplying gives the $2\times6$ camera block and the $2\times3$ point block of each observation. Distortion adds one more factor in the chain. Our \texttt{ba2.py} computes these analytically for all observations at once, and we checked them by finite differences.
+
+\section{The normal equations and their structure}
+Stack all residuals into $\bm r$ and all unknowns into camera part $\bm c$ and point part $\bm p$. Each residual touches \emph{one} camera and \emph{one} point, so the Jacobian is very sparse and the Gauss--Newton matrix $J^\top J$ has a block ``arrowhead'' form:
+
+\begin{center}
+\begin{tikzpicture}[scale=0.42]
+\draw (0,0) rectangle (10,10);
+\fill[blue!35] (0,10) rectangle (3,7);
+\node[font=\small] at (1.5,8.5) {$A$};
+\fill[green!30] (3,10) rectangle (10,7); \node[font=\small] at (6.5,8.5) {$B$};
+\fill[green!30] (0,7) rectangle (3,0); \node[font=\small] at (1.5,3.5) {$B^\top$};
+\foreach \i in {0,...,6}{\fill[red!40] (3+\i,7-\i) rectangle (4+\i,6-\i);}
+\node[font=\small] at (8.2,2.2) {$C$ (block-diagonal)};
+\node[left,font=\small] at (0,8.5) {cameras};
+\node[left,font=\small] at (0,3.5) {points};
+\end{tikzpicture}
+\end{center}
+
+\begin{equation}
+\begin{pmatrix}A&B\\B^\top&C\end{pmatrix}\begin{pmatrix}\delta\bm c\\\delta\bm p\end{pmatrix}=-\begin{pmatrix}\bm g_c\\\bm g_p\end{pmatrix}.
+\end{equation}
+$A$ (cameras$\times$cameras) is small; $C$ (points$\times$points) is huge but \emph{block-diagonal}, because no residual involves two points: each point's $3\times3$ block stands alone.
+
+\section{The Schur complement}
+\label{sec:schur}
+Solve the second block row for the points: $\delta\bm p=C^{-1}(-\bm g_p-B^\top\delta\bm c)$. Substitute into the first row:
+\begin{equation}
+\underbrace{(A-BC^{-1}B^\top)}_{\text{reduced camera matrix}}\,\delta\bm c=-(\bm g_c-BC^{-1}\bm g_p).
+\end{equation}
+$C^{-1}$ is cheap: invert each $3\times3$ block separately. The reduced system has the size of the camera part only.
+
+\begin{example}[A tiny Schur complement]
+One camera unknown $c$ and two point unknowns $p_1,p_2$ with
+\[
+\begin{pmatrix}4&1&2\\1&2&0\\2&0&4\end{pmatrix}\begin{pmatrix}c\\p_1\\p_2\end{pmatrix}=\begin{pmatrix}7\\3\\6\end{pmatrix}.
+\]
+Here $A=4$, $B=(1,2)$, $C=\diag(2,4)$. Reduced: $(4-\tfrac{1}{2}-\tfrac{4}{4})c=7-\tfrac{3}{2}-\tfrac{2\cdot6}{4}$, i.e.\ $2.5c=2.5$, so $c=1$. Back-substitute: $p_1=(3-1)/2=1$, $p_2=(6-2)/4=1$. Check row 1: $4+1+2=7$. The same algebra with $300\times300$ and $15\,000\times15\,000$ blocks is what \texttt{ba2.py} does.
+\end{example}
+
+With 50 frames the reduced system is $300\times300$, dense, and solved exactly in milliseconds, regardless of how many thousand points there are.
+
+\begin{inproject}
+Our first BA used scipy's general trust-region solver with an approximate iterative linear solve. It was slow and, on this badly conditioned, scale-free problem, returned nonsense (``lengths'' of 37\,m). Writing LM with analytic Jacobians and the Schur complement (\texttt{ba2.py}) cut the time about 8 times and gave correct results. \textbf{An ill-conditioned problem needs an exact linear solve.}
+\end{inproject}
+
+\section{Levenberg--Marquardt and the gauge}
+We damp the system as in Chapter~\ref{ch:opt}. In pure SfM, 7 directions (the similarity) leave the cost unchanged: the matrix is singular in those directions. Damping keeps it invertible, and the solution simply stays near the starting gauge. In our \emph{joint} BA (Chapter~\ref{ch:scale}) the CCTV observations fix all 7 directions, and the problem becomes well-posed.
+
+\section{Robustness}
+Some tracks are wrong. Huber weights (Chapter~\ref{ch:opt}) with $k=2.5\sigma$ bound their influence; the IRLS weights are recomputed each iteration.
+
+\section{How certain is the result?}
+After convergence, the covariance of the unknowns is approximately $(J^\top WJ)^{-1}$ (Chapter~\ref{ch:prob}). Its point blocks give per-point error ellipsoids; for SfM they must be taken ``modulo the gauge'' because the scale direction has no information. This is also how one can \emph{predict} the precision of a capture design before doing it.
+
+\begin{exercise}
+\begin{enumerate}[nosep]
+\item Why is $C$ block-diagonal but $A$ not?
+\item What would the reduced camera system's size be for 200 frames?
+\end{enumerate}
+\answer{(1) No residual involves two points, so no point--point coupling. Two cameras are coupled through the points they share, which appears after eliminating the points. (2) $1200\times1200$.}
+\end{exercise}
+
+\begin{takeaways}
+Bundle adjustment is maximum-likelihood fitting of all poses and points to all pixels. Its Jacobians follow from the projection derivative and the small-rotation identity. Its sparsity lets the Schur complement eliminate the points and solve a small camera system exactly. In pure SfM it has 7 gauge directions; adding metric observations removes them.
+\end{takeaways}

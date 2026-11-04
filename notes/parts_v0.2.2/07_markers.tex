@@ -1,0 +1,105 @@
+%=====================================================================
+\part{Fiducial markers and the corner bias}
+%=====================================================================
+
+\chapter{Fiducial markers}
+\label{ch:markers}
+
+\section{What a fiducial marker is}
+A \textbf{fiducial} is an object placed in the scene to be a reliable reference: easy to detect, impossible to confuse, and precisely locatable. ArUco markers (Garrido-Jurado et al.\ 2014) and AprilTags (Olson 2011) are square black-and-white patterns: a thick black border with an inner grid of black and white cells that encodes an ID number.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.45]
+\fill[black] (0,0) rectangle (6,6);
+\fill[white] (1,1) rectangle (5,5);
+\foreach \x/\y in {1/4,3/4,2/3,4/3,1/2,2/1,4/2,3/1}{\fill[black] (\x,\y) rectangle (\x+1,\y+1);}
+\draw[gray] (-0.5,-0.5) rectangle (6.5,6.5);
+\foreach \p in {(0,0),(6,0),(6,6),(0,6)}{\fill[red] \p circle (0.18);}
+\node[right,font=\small,align=left] at (7,4.5) {$4\times4$ code cells (the ID)};
+\node[right,font=\small,align=left] at (7,2.8) {black border (finds the square)};
+\node[right,font=\small,align=left,red] at (7,1.1) {the four outer corners are the\\ measurement points};
+\end{tikzpicture}
+\end{center}
+
+\section{Dictionaries and error correction}
+A \textbf{dictionary} (e.g.\ \texttt{DICT\_4X4\_100}: 100 codes of $4\times4$ bits) is chosen so that any two codes, in any of the four rotations, differ in many bits (large \textbf{Hamming distance}). A misread bit or two can be corrected, and a random pattern is very unlikely to be mistaken for a marker. The code also tells which corner is which, so the four corners are labelled, not just found.
+
+\section{Detection, step by step}
+\begin{enumerate}
+\item \textbf{Adaptive threshold}: turn the grey image into black and white, using a local threshold so shadows do not matter.
+\item \textbf{Contours}: find outlines of black regions; keep those that a polygon approximation reduces to four corners and that are convex and large enough.
+\item \textbf{Perspective removal}: the four corners define a homography (Chapter~\ref{ch:calib}) mapping the quadrilateral to a square; resample the inside onto the bit grid.
+\item \textbf{Decode}: read the bits, check the black border, look the code up in the dictionary (allowing for rotations and a few bit errors).
+\item \textbf{Corner refinement}: improve the four outer corners to sub-pixel precision. \emph{This last step decides the accuracy}, and it is where we found a bias.
+\end{enumerate}
+
+\section{Three ways to refine a corner}
+\begin{description}
+\item[SUBPIX] OpenCV's \texttt{cornerSubPix}. It looks for the point $\bm q$ such that, for every pixel $\bm p$ in a window around it, the image gradient $\nabla I(\bm p)$ is perpendicular to the vector $\bm p-\bm q$. Reason: on a perfect corner, pixels on an edge have gradients perpendicular to the edge, and the edge passes through the corner, so $\nabla I(\bm p)^\top(\bm p-\bm q)=0$; pixels on flat areas have zero gradient and contribute nothing. Least squares over the window gives
+\begin{equation}
+\Big(\sum_{\bm p}\nabla I\,\nabla I^\top\Big)\bm q=\sum_{\bm p}\nabla I\,\nabla I^\top\bm p .
+\end{equation}
+\item[CONTOUR] fits straight lines to the contour pixels of each side and intersects them.
+\item[APRILTAG] fits straight lines to each of the four edges using sub-pixel edge positions along their whole length, and intersects neighbouring lines.
+\end{description}
+
+\section{Why SUBPIX is biased on a marker corner}
+\label{sec:cornerbias}
+\texttt{cornerSubPix} was designed for the corners of a \textbf{checkerboard}, the \textbf{X-corner}: two dark and two light quadrants, perfectly symmetric about the corner. A marker's \emph{outer} corner is an \textbf{L-corner}: one dark quadrant (the marker) against three light ones (the paper around it).
+
+\begin{center}
+\begin{tikzpicture}[scale=0.8]
+\fill[black] (0,0) rectangle (1.5,1.5); \fill[black] (1.5,1.5) rectangle (3,3);
+\draw (0,0) rectangle (3,3); \fill[red] (1.5,1.5) circle (0.1);
+\node[below,font=\small,align=center] at (1.5,-0.1) {X-corner (checkerboard):\\symmetric, unbiased};
+\begin{scope}[xshift=5cm]
+\fill[black] (0,0) rectangle (1.5,1.5); \draw (0,0) rectangle (3,3);
+\fill[red] (1.5,1.5) circle (0.1); \fill[blue] (1.3,1.3) circle (0.1);
+\draw[->,blue,thick] (1.5,1.5) -- (1.36,1.36);
+\node[below,font=\small,align=center] at (1.5,-0.1) {L-corner (marker):\\estimate pulled inside};
+\end{scope}
+\end{tikzpicture}
+\end{center}
+
+With blur, the two edges of an L-corner do not run straight into the corner: near the corner the blurred dark region rounds off (its iso-intensity lines curve around the corner). The gradients there point partly diagonally, and the gradient-orthogonality solution is pulled along the corner's bisector \emph{into} the dark square. On an X-corner the same effect from the opposite dark quadrant cancels it; on an L-corner nothing cancels it.
+
+The resulting bias $b$ is a fixed fraction of a pixel that depends on blur and window size; we measured 0.25--0.5\,px with blur $\sigma=0.7$\,px. It is the same on every corner of every frame, so \emph{it does not average out}.
+
+\section{From corner bias to scale bias}
+Each corner moves inward by $b$ along the diagonal, so each side of the marker shrinks by about $\sqrt2\,b$ (two corners, each moving $b/\sqrt2$ along that side). The marker looks $\sqrt2b/s$ smaller in relative terms, and PnP explains a smaller marker by placing it farther away:
+\begin{equation}
+\frac{\delta Z}{Z}\approx+\frac{\sqrt2\,b}{s}.
+\label{eq:cornerbias}
+\end{equation}
+\begin{example}
+$b=0.3$\px, $s=39$\px: $\delta Z/Z\approx1.1\%$. At 3.6\,m that is a 39\,mm depth over-estimate. All tracked phone positions move outward from the CCTV by about 1\%, which, much like the cube-size error of Chapter~\ref{ch:syst}, scales the trajectory, and therefore the measured object, by about 1\%: 3\,mm on a 300\,mm box.
+\end{example}
+
+\begin{inproject}
+We observed exactly this before understanding it: +13 to +40\,mm along-ray error in every CCTV frame, and a 1.3\% scale error with SUBPIX. The experiment \texttt{experiments/corner\_bias.py} rendered markers with known corners and measured each refinement method's bias directly. With APRILTAG refinement the bias fell below 0.1\px and the scale error to 0.02\%. In Level B, switching the CCTV refinement from SUBPIX to APRILTAG reduced joint-BA errors from 1.57 to 0.33\,mm and Umeyama errors from 2.65 to 0.34\,mm. The FMAC benchmark (2025) reports the same systematic ArUco depth over-estimation; Equation~\eqref{eq:cornerbias} explains it.
+\end{inproject}
+
+\section{Reducing the bias further}
+\begin{itemize}[nosep]
+\item Use edge-line refinement (APRILTAG, CONTOUR) rather than gradient-orthogonality on L-corners.
+\item Use bigger markers: $b$ is roughly constant in pixels, so a larger $s$ reduces $\sqrt2b/s$.
+\item Keep the CCTV image sharp (focus, low motion blur, little JPEG compression).
+\item Calibrate the bias: render or photograph markers at known poses and measure it, then correct.
+\end{itemize}
+
+\section{Designing the tracking cube}
+\begin{itemize}[nosep]
+\item \textbf{Five faces with different IDs} (40--44): from any angle the CCTV sees one to three faces. Two or more faces at once remove the planar-pose ambiguity (Chapter~\ref{ch:onecam}).
+\item \textbf{Size}: 10--15\,cm. Bigger means larger $s$, better depth and less relative corner bias; 5\,cm broke the two-step fusion.
+\item \textbf{Rigid mount}: any play between cube and phone changes the hand--eye transform.
+\item \textbf{Measured, not nominal}: printers scale by a fraction of a percent; measure each printed marker's side with calipers (Chapter~\ref{ch:syst}).
+\end{itemize}
+
+\begin{exercise}
+A marker is 60\,px wide in the CCTV image and the corner bias is 0.2\,px. What scale error results? What if the marker is 120\,px wide?
+\answer{$\sqrt2\cdot0.2/60\approx0.47\%$; with 120\,px, $0.24\%$.}
+\end{exercise}
+
+\begin{takeaways}
+Markers are found by thresholding, contour-finding and decoding; their accuracy is decided by corner refinement. Gradient-based SUBPIX is unbiased on symmetric X-corners but biased inward on marker L-corners; this makes markers look farther and inflates the scale by $\sqrt2b/s$, about 1\% in our tests. Edge-line (AprilTag) refinement removes it.
+\end{takeaways}
