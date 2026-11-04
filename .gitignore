@@ -9,3 +9,5 @@ data/work/
 *.log
 results/**/*.npz
 data/work/
+.venv_ma/
+third_party/
